@@ -28,6 +28,11 @@ DBT_BASE_FLAGS = (
     f"--log-path {LOG_DIR}"
 )
 
+
+def dbt_target_flags(task_name: str) -> str:
+    """Return isolated Linux /tmp target path flags to prevent parallel Windows bind-mount locks."""
+    return f"{DBT_BASE_FLAGS} --target-path /tmp/dbt_targets/{task_name}"
+
 BRANCH_TASK_MAP = {
     "api_to_bronze": "extract_api_to_bronze",
     "parquet_to_bronze": "load_parquet_to_bronze",
@@ -47,7 +52,7 @@ def choose_bronze_branch(**context) -> str:
 default_args = {
     "owner": "worldbank_data_eng",
     "depends_on_past": False,
-    "retries": 2,
+    "retries": 3,
     "retry_delay": timedelta(minutes=5),
 }
 
@@ -100,7 +105,12 @@ with DAG(
 ) as dag:
     dbt_deps = BashOperator(
         task_id="dbt_deps",
-        bash_command=f"{PIPELINE_DBT} deps {DBT_BASE_FLAGS}",
+        bash_command=(
+            f'if [ ! -d "{DBT_DIR}/dbt_packages/dbt_utils" ] '
+            '|| [ "{{ params.dbt_full_refresh }}" = "True" ]; then '
+            f"{PIPELINE_DBT} deps {DBT_BASE_FLAGS}; "
+            'else echo "dbt_packages/dbt_utils already present; skipping network dbt deps."; fi'
+        ),
     )
 
     branch_bronze_mode = BranchPythonOperator(
@@ -115,7 +125,7 @@ with DAG(
             f'{PIPELINE_PYTHON} main.py '
             '--data-dir "{{ params.data_dir }}" '
             "--max-indicators {{ params.max_indicators }}"
-            "{% if params.fresh %} --fresh{% endif %}"
+            "{% if params.fresh and ti.try_number == 1 %} --fresh{% endif %}"
         ),
     )
 
@@ -125,7 +135,7 @@ with DAG(
             f"cd {PROJECT_DIR} && "
             f'{PIPELINE_PYTHON} main.py --load-only '
             '--data-dir "{{ params.data_dir }}"'
-            "{% if params.fresh %} --fresh{% endif %}"
+            "{% if params.fresh and ti.try_number == 1 %} --fresh{% endif %}"
         ),
     )
 
@@ -137,12 +147,18 @@ with DAG(
         dbt_silver = BashOperator(
             task_id="dbt_silver",
             trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
-            bash_command=f"{PIPELINE_DBT} run --select tag:silver{fr_flag} {DBT_BASE_FLAGS}",
+            bash_command=(
+                f"{PIPELINE_DBT} run --select tag:silver{fr_flag} "
+                f"{dbt_target_flags('dbt_silver')}"
+            ),
         )
 
         dbt_gold_core = BashOperator(
             task_id="dbt_gold_core",
-            bash_command=f"{PIPELINE_DBT} run --select tag:gold_core{fr_flag} {DBT_BASE_FLAGS}",
+            bash_command=(
+                f"{PIPELINE_DBT} run --select tag:gold_core{fr_flag} "
+                f"{dbt_target_flags('dbt_gold_core')}"
+            ),
         )
 
         # 3 independent downstream branches executed in parallel by LocalExecutor
@@ -150,28 +166,37 @@ with DAG(
             task_id="dbt_gold_fast",
             bash_command=(
                 f"{PIPELINE_DBT} run --select tag:gold_fast --exclude tag:heavy "
-                f"{DBT_BASE_FLAGS}"
+                f"{dbt_target_flags('dbt_gold_fast')}"
             ),
         )
 
         dbt_gold_heavy = BashOperator(
             task_id="dbt_gold_heavy",
-            bash_command=f"{PIPELINE_DBT} run --select tag:heavy{fr_flag} {DBT_BASE_FLAGS}",
+            bash_command=(
+                f"{PIPELINE_DBT} run --select tag:heavy{fr_flag} "
+                f"{dbt_target_flags('dbt_gold_heavy')}"
+            ),
         )
 
         dbt_dq_errors = BashOperator(
             task_id="dbt_dq_errors",
-            bash_command=f"{PIPELINE_DBT} run --select tag:dq_errors{fr_flag} {DBT_BASE_FLAGS}",
+            bash_command=(
+                f"{PIPELINE_DBT} run --select tag:dq_errors{fr_flag} "
+                f"{dbt_target_flags('dbt_dq_errors')}"
+            ),
         )
 
         dbt_test = BashOperator(
             task_id="dbt_test",
-            bash_command=f"{PIPELINE_DBT} test {DBT_BASE_FLAGS}",
+            bash_command=f"{PIPELINE_DBT} test {dbt_target_flags('dbt_test')}",
         )
 
         dbt_docs_generate = BashOperator(
             task_id="dbt_docs_generate",
-            bash_command=f"{PIPELINE_DBT} docs generate {DBT_BASE_FLAGS}",
+            bash_command=(
+                f"{PIPELINE_DBT} docs generate "
+                f"{DBT_BASE_FLAGS} --target-path {DBT_DIR}/target"
+            ),
         )
 
         dbt_silver >> dbt_gold_core >> [dbt_gold_fast, dbt_gold_heavy, dbt_dq_errors]
