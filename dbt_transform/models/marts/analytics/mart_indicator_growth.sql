@@ -1,21 +1,62 @@
 {{
     config(
+        materialized='incremental',
+        incremental_strategy='merge',
+        unique_key=['country_iso3', 'indicator_code', 'year'],
+        tags=['heavy'],
         indexes=[
             {'columns': ['country_iso3', 'indicator_code', 'year'], 'unique': True},
             {'columns': ['indicator_code', 'year']},
-            {'columns': ['country_iso3', 'year']}
+            {'columns': ['country_iso3', 'year']},
+            {'columns': ['ingested_at']}
         ]
     )
 }}
 
-with base as (
+with fact_all as (
     select
         country_key,
         indicator_key,
         year_key,
-        indicator_value
+        indicator_value,
+        ingested_at
     from {{ ref('fact_indicator_values') }}
+),
+
+{% if is_incremental() %}
+changed_slices as (
+    select distinct
+        indicator_key,
+        year_key
+    from fact_all
+    where ingested_at > (
+        select coalesce(max(ingested_at), '1900-01-01'::timestamptz)
+        from {{ this }}
+    )
+),
+
+affected_slices as (
+    select indicator_key, year_key from changed_slices
+    union
+    select indicator_key, year_key + 1 as year_key from changed_slices
+    union
+    select indicator_key, year_key + 5 as year_key from changed_slices
+    union
+    select indicator_key, year_key + 10 as year_key from changed_slices
+),
+
+target_facts as (
+    select f.*
+    from fact_all as f
+    inner join affected_slices as a
+        on f.indicator_key = a.indicator_key
+       and f.year_key = a.year_key
 )
+{% else %}
+target_facts as (
+    select * from fact_all
+)
+{% endif %}
 
 select
     c.country_iso3,
@@ -49,21 +90,22 @@ select
                 partition by f.indicator_key, f.year_key, c.is_aggregate
                 order by f.indicator_value desc
             )::integer
-    end as country_rank_in_year
-from base as f
+    end as country_rank_in_year,
+    f.ingested_at
+from target_facts as f
 inner join {{ ref('dim_country') }} as c
     on f.country_key = c.country_key
 inner join {{ ref('dim_indicator') }} as i
     on f.indicator_key = i.indicator_key
-left join base as f1
+left join fact_all as f1
     on f.country_key = f1.country_key
    and f.indicator_key = f1.indicator_key
    and f.year_key - 1 = f1.year_key
-left join base as f5
+left join fact_all as f5
     on f.country_key = f5.country_key
    and f.indicator_key = f5.indicator_key
    and f.year_key - 5 = f5.year_key
-left join base as f10
+left join fact_all as f10
     on f.country_key = f10.country_key
    and f.indicator_key = f10.indicator_key
    and f.year_key - 10 = f10.year_key

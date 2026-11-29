@@ -2,15 +2,19 @@ version: 2
 
 models:
   - name: stg_worldbank_countries
+    description: "Bảng staging tầng Silver chuẩn hoá danh mục quốc gia (296 dòng): khử trùng lặp bằng `ROW_NUMBER()`, bỏ khoảng trắng thừa, ép kiểu tọa độ `latitude`/`longitude` sang số thực và gắn cờ `is_aggregate`."
     columns:
       - name: country_iso3
+        description: "Mã quốc gia ISO 3 ký tự đã làm sạch (khóa chính tự nhiên)."
         data_tests:
           - unique
           - not_null
       - name: country_name
+        description: "Tên quốc gia hoặc tên nhóm tổng hợp."
         data_tests:
           - not_null
       - name: is_aggregate
+        description: "{{ doc('doc_is_aggregate') }}"
         data_tests:
           - not_null
           - accepted_values:
@@ -19,15 +23,23 @@ models:
                 quote: false
 
   - name: stg_worldbank_indicator_metadata
+    description: "Bảng staging tầng Silver chuẩn hoá siêu dữ liệu chỉ số (500 dòng): khử trùng lặp, tách tiền tố mã chỉ số, trích đơn vị `unit_parsed` từ dấu ngoặc cuối của tên chỉ số, phân loại `value_type` và cờ `is_additive`."
     columns:
       - name: indicator_code
+        description: "Mã chỉ số World Bank duy nhất."
         data_tests:
           - unique
           - not_null
       - name: indicator_name
+        description: "Tên đầy đủ của chỉ số."
         data_tests:
           - not_null
+      - name: unit_parsed
+        description: "Đơn vị đo được trích xuất tự động từ dấu ngoặc cuối trong tên chỉ số (do cột `unit` gốc từ API bị NULL 100%)."
+      - name: value_type
+        description: "Phân loại kiểu đại lượng (`percent`, `currency_usd`, `per_capita`, `index`, `count`, `other`)."
       - name: is_additive
+        description: "{{ doc('doc_is_additive') }}"
         data_tests:
           - not_null
           - accepted_values:
@@ -36,6 +48,7 @@ models:
                 quote: false
 
   - name: stg_worldbank_indicator_values
+    description: "Bảng staging chuỗi thời gian tầng Silver (~2,83 triệu dòng, chạy `incremental` + `merge`): tự cứu `country_iso3` từ `country_iso2` cho 5 nhóm thu nhập (`HIC/LIC/LMC/UMC/INX`), khử trùng lặp lấy bản ghi mới nhất và loại bỏ các dòng `value IS NULL` (chiếm 67,7% > ngưỡng 30%)."
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -45,14 +58,20 @@ models:
               - year
     columns:
       - name: indicator_code
+        description: "Mã chỉ số đã chuẩn hoá và xác thực tồn tại trong metadata."
         data_tests:
           - not_null
       - name: country_iso3
+        description: "Mã quốc gia ISO3 đã chuẩn hoá (bao gồm 5 nhóm thu nhập đã tự cứu từ `country_iso2`)."
         data_tests:
           - not_null
       - name: year
+        description: "Năm quan sát hợp lệ (trong khoảng `[1960, 2100]`)."
         data_tests:
           - not_null
       - name: value
+        description: "Giá trị đo thực tế (luôn khác NULL)."
         data_tests:
           - not_null
+      - name: ingested_at
+        description: "Dấu thời gian nạp gần nhất dùng làm watermark cho các bảng incremental phía sau."

@@ -22,20 +22,25 @@ models:
     staging:
       +materialized: table
       +schema: silver
+      +tags: ['silver', 'staging']
     intermediate:
       +materialized: table
       +schema: silver
+      +tags: ['silver', 'intermediate']
     marts:
       +materialized: table
       +schema: gold
       core:
         +schema: gold
+        +tags: ['gold', 'gold_core']
       analytics:
         +schema: gold
+        +tags: ['gold', 'gold_fast']
     errors:
       +materialized: incremental
       +incremental_strategy: merge
       +schema: error
+      +tags: ['dq_errors']
 
 on-run-end:
   - "{{ log_dbt_test_errors(results) }}"

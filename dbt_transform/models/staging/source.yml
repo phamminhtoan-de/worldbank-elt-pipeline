@@ -3,43 +3,55 @@ version: 2
 sources:
   - name: bronze
     schema: bronze
+    description: "Tầng Bronze chứa dữ liệu thô do pipeline Python ELT nạp từ World Bank API v2 (đã lưu dạng Parquet + nạp PostgreSQL)."
     tables:
       - name: raw_worldbank_countries
+        description: "Danh mục quốc gia và thực thể tổng hợp thô lấy từ endpoint `/v2/country` (296 thực thể)."
         columns:
           - name: country_iso3
+            description: "Mã quốc gia chuẩn ISO 3 ký tự (khóa tự nhiên của danh mục quốc gia)."
             data_tests:
               - not_null
           - name: ingested_at
+            description: "Thời điểm bản ghi được nạp vào tầng Bronze (PostgreSQL)."
             data_tests:
               - not_null
 
       - name: raw_worldbank_indicator_metadata
+        description: "Bảng siêu dữ liệu (metadata) của các chỉ số phát triển thế giới từ endpoint `/v2/source/2/indicator` (có thể chứa nhiều bản ghi lịch sử qua các lần append)."
         columns:
           - name: indicator_code
+            description: "Mã định danh duy nhất của chỉ số World Bank (ví dụ: `NY.GDP.MKTP.CD`)."
             data_tests:
               - not_null
           - name: ingested_at
+            description: "Thời điểm bản ghi được nạp vào tầng Bronze."
             data_tests:
               - not_null
 
       - name: raw_worldbank_indicators
+        description: "Bảng chuỗi thời gian quan sát thô theo (chỉ số, quốc gia, năm) giai đoạn 1960–2025 (~12,78 triệu dòng thô). Lưu ý: API để trống `country_iso3` cho 5 nhóm thu nhập (`XD/XM/XN/XT/XY`), sẽ được ghi log và tự cứu ở tầng Silver."
         columns:
           - name: country_iso3
+            description: "Mã quốc gia ISO3 từ API (cấu hình `severity: warn` vì 5 nhóm thu nhập bị API trả NULL và đã được xử lý ở tầng Silver)."
             data_tests:
               - not_null:
                   config:
                     severity: warn
           - name: indicator_code
+            description: "Mã chỉ số World Bank."
             data_tests:
               - not_null:
                   config:
                     severity: warn
           - name: year
+            description: "Năm quan sát (1960–2025)."
             data_tests:
               - not_null:
                   config:
                     severity: warn
           - name: ingested_at
+            description: "Thời điểm nạp vào Bronze (dùng làm watermark cho incremental merge)."
             data_tests:
               - not_null:
                   config:

@@ -2,29 +2,44 @@ version: 2
 
 models:
   - name: dq_error_logs
+    description: "Bảng quản trị lỗi Data Quality hợp nhất duy nhất trong schema `error` (chạy `incremental` + `merge`, giữ nguyên `first_detected_at`): tập hợp mọi bản ghi bất thường của tầng `BRONZE`, `SILVER`, `GOLD` cùng cảnh báo/lỗi từ `dbt test` (`DBT_TEST`) qua hook `on-run-end`."
     columns:
       - name: error_id
+        description: "Khóa đại diện chống trùng lặp cho mỗi lỗi (dùng làm `unique_key` khi `MERGE`)."
         data_tests:
           - unique
           - not_null
       - name: layer
+        description: "Tầng phát sinh lỗi: `BRONZE`, `SILVER`, `GOLD`, hoặc `DBT_TEST`."
         data_tests:
           - not_null
           - accepted_values:
               arguments:
                 values: ['BRONZE', 'SILVER', 'GOLD', 'DBT_TEST']
       - name: source_table
+        description: "Tên bảng nguồn phát sinh lỗi hoặc tên `dbt test` bị cảnh báo/lỗi."
         data_tests:
           - not_null
+      - name: record_key
+        description: "Khóa nhận diện ngắn gọn của dòng bị lỗi (ví dụ: `indicator_code | country_iso3 | year`)."
       - name: error_code
+        description: "Mã phân loại lỗi chuẩn hoá (ví dụ: `MISSING_COUNTRY_ISO3`, `UNRESOLVED_COUNTRY_ISO3`, `DBT_TEST_WARN`)."
         data_tests:
           - not_null
       - name: error_reason
+        description: "Diễn giải chi tiết lý do dòng bị ghi nhận lỗi."
         data_tests:
           - not_null
       - name: action_taken
+        description: "{{ doc('doc_action_taken') }}"
         data_tests:
           - not_null
           - accepted_values:
               arguments:
                 values: ['RECOVERED_IN_SILVER', 'QUARANTINED', 'FLAGGED', 'TEST_ALERT']
+      - name: record_payload
+        description: "Dữ liệu chi tiết của dòng lỗi được đóng gói dưới dạng JSONB."
+      - name: first_detected_at
+        description: "Thời điểm phát hiện lỗi lần đầu (đóng băng nhờ `merge_exclude_columns`)."
+      - name: last_detected_at
+        description: "Thời điểm kiểm tra gần nhất vẫn ghi nhận lỗi này."
