@@ -1,0 +1,30 @@
+version: 2
+
+models:
+  - name: dq_error_logs
+    columns:
+      - name: error_id
+        data_tests:
+          - unique
+          - not_null
+      - name: layer
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['BRONZE', 'SILVER', 'GOLD', 'DBT_TEST']
+      - name: source_table
+        data_tests:
+          - not_null
+      - name: error_code
+        data_tests:
+          - not_null
+      - name: error_reason
+        data_tests:
+          - not_null
+      - name: action_taken
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['RECOVERED_IN_SILVER', 'QUARANTINED', 'FLAGGED', 'TEST_ALERT']

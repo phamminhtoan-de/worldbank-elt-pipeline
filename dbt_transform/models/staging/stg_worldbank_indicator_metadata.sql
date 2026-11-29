@@ -1,5 +1,5 @@
-with deduped as (
-    select distinct on (indicator_code)
+with ranked as (
+    select
         indicator_code,
         indicator_name,
         unit,
@@ -10,9 +10,18 @@ with deduped as (
         topics,
         raw_payload,
         extracted_at,
-        ingested_at
+        ingested_at,
+        row_number() over (
+            partition by indicator_code
+            order by ingested_at desc, extracted_at desc
+        ) as rn
     from {{ source('bronze', 'raw_worldbank_indicator_metadata') }}
-    order by indicator_code, ingested_at desc, extracted_at desc
+),
+
+deduped as (
+    select *
+    from ranked
+    where rn = 1
 ),
 
 parsed as (

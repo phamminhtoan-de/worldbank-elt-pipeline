@@ -1,5 +1,5 @@
-with deduped as (
-    select distinct on (country_iso3)
+with ranked as (
+    select
         country_iso3,
         country_iso2,
         country_name,
@@ -16,9 +16,18 @@ with deduped as (
         longitude,
         latitude,
         extracted_at,
-        ingested_at
+        ingested_at,
+        row_number() over (
+            partition by country_iso3
+            order by ingested_at desc, extracted_at desc
+        ) as rn
     from {{ source('bronze', 'raw_worldbank_countries') }}
-    order by country_iso3, ingested_at desc, extracted_at desc
+),
+
+deduped as (
+    select *
+    from ranked
+    where rn = 1
 ),
 
 cleaned as (

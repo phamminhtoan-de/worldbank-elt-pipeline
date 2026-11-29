@@ -27,8 +27,15 @@ models:
       +schema: silver
     marts:
       +materialized: table
-      +schema: gold 
-      core: 
+      +schema: gold
+      core:
         +schema: gold
       analytics:
         +schema: gold
+    errors:
+      +materialized: incremental
+      +incremental_strategy: merge
+      +schema: error
+
+on-run-end:
+  - "{{ log_dbt_test_errors(results) }}"
