@@ -22,9 +22,6 @@ with country_iso2_lookup as (
     having count(*) = 1
 ),
 
--- ============================================================================
--- 1. BRONZE: raw_worldbank_countries
--- ============================================================================
 bronze_countries_src as (
     select
         country_iso3,
@@ -134,9 +131,6 @@ err_bronze_countries as (
     )
 ),
 
--- ============================================================================
--- 2. BRONZE: raw_worldbank_indicator_metadata
--- ============================================================================
 bronze_meta_src as (
     select
         indicator_code,
@@ -208,9 +202,6 @@ err_bronze_meta as (
     where nullif(trim(indicator_name), '') is null
 ),
 
--- ============================================================================
--- 3. BRONZE: raw_worldbank_indicators
--- ============================================================================
 bronze_ind_bad_src as (
     select
         indicator_code,
@@ -338,9 +329,6 @@ err_bronze_indicators as (
     where year is null or year not between 1960 and 2100
 ),
 
--- ============================================================================
--- 4. SILVER: unrecoverable / orphan rows rejected from stg_worldbank_indicator_values
--- ============================================================================
 silver_ind_bad_src as (
     select
         nullif(trim(raw.indicator_code), '') as indicator_code,
@@ -464,9 +452,6 @@ err_silver_indicators as (
     where year is null or year not between 1960 and 2100
 ),
 
--- ============================================================================
--- 5. GOLD: business-rule anomalies on fact_indicator_values
--- ============================================================================
 gold_fact_src as (
     select
         f.fact_key,

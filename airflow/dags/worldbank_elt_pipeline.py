@@ -1,11 +1,3 @@
-"""Unified World Bank ELT + dbt Transformation Airflow DAG.
-
-Supports 3 Bronze input modes via Airflow Params (`bronze_mode`):
-  1. `api_to_bronze`     : Extract World Bank API -> Parquet -> Load PostgreSQL Bronze -> dbt
-  2. `parquet_to_bronze` : Load existing local Parquet files (--load-only) -> Bronze -> dbt
-  3. `skip_bronze`       : Skip Bronze ingestion and run dbt transformation only
-"""
-
 import logging
 import re
 from datetime import datetime, timedelta
@@ -32,10 +24,30 @@ DBT_BASE_FLAGS = (
     f"--log-path {LOG_DIR}"
 )
 
+FR_FLAG = "{% if params.dbt_full_refresh %} --full-refresh{% endif %}"
+
 
 def dbt_target_flags(task_name: str) -> str:
-    """Return isolated Linux /tmp target path flags to prevent parallel Windows bind-mount locks."""
     return f"{DBT_BASE_FLAGS} --target-path /tmp/dbt_targets/{task_name}"
+
+
+def make_dbt_model_task(
+    model_name: str,
+    *,
+    is_incremental: bool = False,
+    timeout_min: int = 20,
+    trigger_rule=TriggerRule.ALL_SUCCESS,
+) -> BashOperator:
+    extra_flags = FR_FLAG if is_incremental else ""
+    return BashOperator(
+        task_id=model_name,
+        trigger_rule=trigger_rule,
+        execution_timeout=timedelta(minutes=timeout_min),
+        bash_command=(
+            f"{PIPELINE_DBT} run --select {model_name}{extra_flags} "
+            f"{dbt_target_flags(model_name)}"
+        ),
+    )
 
 BRANCH_TASK_MAP = {
     "api_to_bronze": "extract_api_to_bronze",
@@ -49,7 +61,6 @@ logger = logging.getLogger("airflow.task")
 
 
 def validate_relative_data_dir(raw_dir: str) -> str:
-    """Validate that `params.data_dir` is a safe relative path without traversal."""
     cleaned = (raw_dir or "").strip()
     if (
         not cleaned
@@ -64,7 +75,6 @@ def validate_relative_data_dir(raw_dir: str) -> str:
 
 
 def notify_task_failure(context: dict) -> None:
-    """Emit structured alert log on task failure (ready to hook into Slack/Discord/Email)."""
     ti = context.get("task_instance")
     dag_run = context.get("dag_run")
     exc = context.get("exception")
@@ -109,7 +119,7 @@ with DAG(
     ),
     default_args=default_args,
     start_date=datetime(2026, 1, 1),
-    schedule="0 2 * * 0",  # @weekly - Sunday 02:00
+    schedule="0 2 * * 0",
     catchup=False,
     max_active_runs=1,
     tags=["worldbank", "elt", "dbt", "medallion"],
@@ -205,62 +215,96 @@ with DAG(
 
     skip_bronze_noop = EmptyOperator(task_id="skip_bronze_noop")
 
-    with TaskGroup(group_id="dbt_transform") as dbt_transform:
-        fr_flag = "{% if params.dbt_full_refresh %} --full-refresh{% endif %}"
-
-        dbt_silver = BashOperator(
-            task_id="dbt_silver",
+    with TaskGroup(
+        group_id="silver_layer",
+        tooltip="Silver Layer — Staging & Intermediate (5 bảng)",
+    ) as silver_layer:
+        stg_countries = make_dbt_model_task(
+            "stg_worldbank_countries",
+            timeout_min=15,
             trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
-            execution_timeout=timedelta(minutes=45),
-            bash_command=(
-                f"{PIPELINE_DBT} run --select tag:silver{fr_flag} "
-                f"{dbt_target_flags('dbt_silver')}"
-            ),
+        )
+        stg_meta = make_dbt_model_task(
+            "stg_worldbank_indicator_metadata",
+            timeout_min=15,
+            trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
+        )
+        stg_values = make_dbt_model_task(
+            "stg_worldbank_indicator_values",
+            is_incremental=True,
+            timeout_min=45,
+        )
+        int_topics = make_dbt_model_task("int_indicator_topics", timeout_min=15)
+        int_completeness = make_dbt_model_task("int_indicator_completeness", timeout_min=35)
+
+        [stg_countries, stg_meta] >> stg_values
+        [stg_countries, stg_meta] >> int_completeness
+        stg_meta >> int_topics
+
+    with TaskGroup(
+        group_id="gold_star_schema",
+        tooltip="Gold Core — Star Schema Dimensions, Bridge & Fact (6 bảng)",
+    ) as gold_star_schema:
+        dim_country = make_dbt_model_task("dim_country", timeout_min=15)
+        dim_indicator = make_dbt_model_task("dim_indicator", timeout_min=20)
+        dim_year = make_dbt_model_task("dim_year", timeout_min=15)
+        dim_topic = make_dbt_model_task("dim_topic", timeout_min=15)
+        bridge_topic = make_dbt_model_task("bridge_indicator_topic", timeout_min=15)
+        fact_values = make_dbt_model_task(
+            "fact_indicator_values",
+            is_incremental=True,
+            timeout_min=45,
         )
 
-        dbt_gold_core = BashOperator(
-            task_id="dbt_gold_core",
-            execution_timeout=timedelta(minutes=20),
-            bash_command=(
-                f"{PIPELINE_DBT} run --select tag:gold_core{fr_flag} "
-                f"{dbt_target_flags('dbt_gold_core')}"
-            ),
+        stg_countries >> dim_country
+        [stg_meta, int_topics, int_completeness] >> dim_indicator
+        stg_values >> dim_year
+        int_topics >> dim_topic
+        [dim_indicator, dim_topic] >> bridge_topic
+        [stg_values, dim_country, dim_indicator, dim_year] >> fact_values
+
+    with TaskGroup(
+        group_id="gold_analytics_marts",
+        tooltip="Gold Analytics — Macro & Data Coverage Marts (5 bảng)",
+    ) as gold_analytics_marts:
+        mart_macro_wide = make_dbt_model_task("mart_country_macro_wide", timeout_min=25)
+        mart_growth = make_dbt_model_task(
+            "mart_indicator_growth",
+            is_incremental=True,
+            timeout_min=45,
+        )
+        mart_region_income = make_dbt_model_task(
+            "mart_region_income_summary",
+            timeout_min=25,
+        )
+        mart_cov_ind = make_dbt_model_task(
+            "mart_data_coverage_by_indicator",
+            timeout_min=20,
+        )
+        mart_cov_country = make_dbt_model_task(
+            "mart_data_coverage_by_country",
+            timeout_min=20,
         )
 
-        # 3 independent downstream branches executed in parallel by LocalExecutor
-        dbt_gold_fast = BashOperator(
-            task_id="dbt_gold_fast",
-            execution_timeout=timedelta(minutes=20),
-            bash_command=(
-                f"{PIPELINE_DBT} run --select tag:gold_fast --exclude tag:heavy "
-                f"{dbt_target_flags('dbt_gold_fast')}"
-            ),
-        )
+        for mart_task in (mart_macro_wide, mart_growth, mart_region_income):
+            [fact_values, dim_country, dim_indicator] >> mart_task
+        [dim_indicator, int_completeness] >> mart_cov_ind
+        [dim_country, int_completeness] >> mart_cov_country
 
-        dbt_gold_heavy = BashOperator(
-            task_id="dbt_gold_heavy",
-            execution_timeout=timedelta(minutes=45),
-            bash_command=(
-                f"{PIPELINE_DBT} run --select tag:heavy{fr_flag} "
-                f"{dbt_target_flags('dbt_gold_heavy')}"
-            ),
+    with TaskGroup(
+        group_id="quality_and_docs",
+        tooltip="Error Quarantine, Data Quality Tests & dbt Docs (3 tasks)",
+    ) as quality_and_docs:
+        dq_errors = make_dbt_model_task(
+            "dq_error_logs",
+            is_incremental=True,
+            timeout_min=30,
         )
-
-        dbt_dq_errors = BashOperator(
-            task_id="dbt_dq_errors",
-            execution_timeout=timedelta(minutes=20),
-            bash_command=(
-                f"{PIPELINE_DBT} run --select tag:dq_errors{fr_flag} "
-                f"{dbt_target_flags('dbt_dq_errors')}"
-            ),
-        )
-
         dbt_test = BashOperator(
             task_id="dbt_test",
-            execution_timeout=timedelta(minutes=20),
+            execution_timeout=timedelta(minutes=25),
             bash_command=f"{PIPELINE_DBT} test {dbt_target_flags('dbt_test')}",
         )
-
         dbt_docs_generate = BashOperator(
             task_id="dbt_docs_generate",
             execution_timeout=timedelta(minutes=10),
@@ -270,9 +314,19 @@ with DAG(
             ),
         )
 
-        dbt_silver >> dbt_gold_core >> [dbt_gold_fast, dbt_gold_heavy, dbt_dq_errors]
-        [dbt_gold_fast, dbt_gold_heavy, dbt_dq_errors] >> dbt_test >> dbt_docs_generate
+        [fact_values, dim_country, dim_indicator] >> dq_errors
+        [
+            bridge_topic,
+            fact_values,
+            mart_macro_wide,
+            mart_growth,
+            mart_region_income,
+            mart_cov_ind,
+            mart_cov_country,
+            dq_errors,
+        ] >> dbt_test >> dbt_docs_generate
 
     precheck_db >> dbt_deps >> branch_bronze_mode
     branch_bronze_mode >> [extract_api_to_bronze, load_parquet_to_bronze, skip_bronze_noop]
-    [extract_api_to_bronze, load_parquet_to_bronze, skip_bronze_noop] >> dbt_silver
+    for bronze_task in (extract_api_to_bronze, load_parquet_to_bronze, skip_bronze_noop):
+        bronze_task >> [stg_countries, stg_meta]

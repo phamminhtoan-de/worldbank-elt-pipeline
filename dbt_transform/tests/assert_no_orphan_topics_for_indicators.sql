@@ -1,4 +1,3 @@
--- Fails if any indicator in dim_indicator is missing from bridge_indicator_topic
 select
     i.indicator_key,
     i.indicator_code

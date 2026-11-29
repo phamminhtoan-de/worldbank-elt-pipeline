@@ -1,4 +1,3 @@
--- Fails if any indicator's topic weights in bridge_indicator_topic do not sum to ~1.0
 select
     indicator_key,
     sum(weighting_factor) as total_weight
