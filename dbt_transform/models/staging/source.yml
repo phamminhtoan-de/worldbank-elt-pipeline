@@ -1,0 +1,38 @@
+version: 2
+
+sources:
+  - name: bronze
+    schema: bronze
+    tables:
+      - name: raw_worldbank_countries
+        columns:
+          - name: country_iso3
+            data_tests:
+              - not_null
+          - name: ingested_at
+            data_tests:
+              - not_null
+
+      - name: raw_worldbank_indicator_metadata
+        columns:
+          - name: indicator_code
+            data_tests:
+              - not_null
+          - name: ingested_at
+            data_tests:
+              - not_null
+
+      - name: raw_worldbank_indicators
+        columns:
+          - name: country_iso3
+            data_tests:
+              - not_null
+          - name: indicator_code
+            data_tests:
+              - not_null
+          - name: year
+            data_tests:
+              - not_null
+          - name: ingested_at
+            data_tests:
+              - not_null

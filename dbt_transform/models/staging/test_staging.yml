@@ -1,0 +1,35 @@
+version: 2
+
+models:
+  - name: stg_worldbank_countries
+    columns:
+      - name: country_iso3
+        data_tests:
+          - unique
+          - not_null
+      - name: country_name
+        data_tests:
+          - not_null
+      - name: is_aggregate
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [true, false]
+                quote: false
+
+  - name: stg_worldbank_indicator_metadata
+    columns:
+      - name: indicator_code
+        data_tests:
+          - unique
+          - not_null
+      - name: indicator_name
+        data_tests:
+          - not_null
+      - name: is_additive
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: [true, false]
+              quote: false
