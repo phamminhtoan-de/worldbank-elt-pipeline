@@ -7,7 +7,12 @@ from src.config.settings import VALID_LOAD_MODES, settings
 from src.extract.parser import parse_date_range
 from src.pipeline.load_stage import run_load_stage
 from src.reliability.checkpoints import record_load_failure
-from src.reliability.recovery import build_failure_summary, mark_run_failed
+from src.reliability.recovery import (
+    build_failure_summary,
+    mark_run_failed,
+    resolve_checkpoint_data_dir,
+    resolve_checkpoint_parquet_path,
+)
 from src.reliability.runs import create_or_resume_run, get_resumable_run_id
 from src.reliability.schema import CHECKPOINTS_TABLE, ensure_state_schema
 from src.storage.database import open_db_connection, table_ref
@@ -96,11 +101,18 @@ def run_load_only(
                     specs.append((tkey, tbl, cp.get("indicator_code"), cp.get("source_endpoint") or ""))
                     if cp.get("load_status") == "LOADED":
                         continue
-                    candidate = (
-                        Path(cp["parquet_path"])
-                        if cp.get("parquet_path")
-                        else (Path(cp.get("run_data_dir") or base_data_dir) / f"{tkey}.parquet")
+                    fallback_dir = resolve_checkpoint_data_dir(
+                        cp.get("run_data_dir"), base_data_dir
                     )
+                    candidate = resolve_checkpoint_parquet_path(
+                        cp.get("parquet_path"), fallback_dir, tkey
+                    )
+                    if not candidate.exists() and fallback_dir != base_data_dir:
+                        alt_candidate = resolve_checkpoint_parquet_path(
+                            cp.get("parquet_path"), base_data_dir, tkey
+                        )
+                        if alt_candidate.exists():
+                            candidate = alt_candidate
                     if candidate.exists():
                         parquet_paths[tkey] = candidate
                     elif tbl != "raw_worldbank_indicators":

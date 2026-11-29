@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
-from pathlib import Path
+import os
+from pathlib import Path, PureWindowsPath
 import time
 
 from src.config.logger import get_logger
@@ -42,6 +43,65 @@ def mark_run_failed(state_schema, ingestion_run_id, error_message):
         )
 
 
+_CURRENT_OS_NAME = os.name
+
+
+def _is_foreign_os_path(raw_path: str) -> bool:
+    is_win_abs = (len(raw_path) >= 2 and raw_path[1] == ":") or raw_path.startswith("\\\\")
+    is_posix_abs = raw_path.startswith("/") and not raw_path.startswith("//")
+    return (_CURRENT_OS_NAME != "nt" and is_win_abs) or (_CURRENT_OS_NAME == "nt" and is_posix_abs)
+
+
+def resolve_checkpoint_data_dir(stored_dir, base_data_dir) -> Path:
+    fallback = Path(base_data_dir)
+    if not stored_dir:
+        return fallback
+    raw = str(stored_dir).strip()
+    if not raw or _is_foreign_os_path(raw):
+        return fallback
+    candidate = Path(raw)
+    if candidate.exists():
+        return candidate
+    if fallback.exists():
+        return fallback
+    return candidate
+
+
+def resolve_checkpoint_parquet_path(stored_path, base_data_dir, task_key: str) -> Path:
+    base = Path(base_data_dir)
+    default_path = base / f"{task_key}.parquet"
+    if not stored_path:
+        return default_path
+
+    raw = str(stored_path).strip()
+    if not raw:
+        return default_path
+
+    foreign = _is_foreign_os_path(raw)
+    if not foreign:
+        candidate = Path(raw)
+        if candidate.exists():
+            return candidate
+
+    filename = PureWindowsPath(raw.replace("/", "\\")).name
+    if filename:
+        remapped = base / filename
+        if remapped.exists():
+            logger.debug(
+                "Đã ánh xạ lại checkpoint parquet_path cross-platform: %s -> %s",
+                raw,
+                remapped,
+            )
+            return remapped
+
+    if default_path.exists():
+        return default_path
+
+    if foreign:
+        return (base / filename) if filename else default_path
+    return Path(raw)
+
+
 def try_recover_extracted_parquet(
     task_key,
     table_name,
@@ -52,8 +112,10 @@ def try_recover_extracted_parquet(
     ingestion_run_id,
     conn=None,
 ):
-    candidate_path = (
-        Path(cp["parquet_path"]) if cp.get("parquet_path") else (run_data_dir / f"{task_key}.parquet")
+    candidate_path = resolve_checkpoint_parquet_path(
+        cp.get("parquet_path"),
+        run_data_dir,
+        task_key,
     )
     if not candidate_path.exists():
         return None

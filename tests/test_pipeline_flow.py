@@ -13,6 +13,10 @@ from src.pipeline import load_only as load_only_module
 from src.pipeline import load_stage as load_stage_module
 from src.pipeline import runner as runner_module
 from src.reliability import recovery as recovery_module
+from src.reliability.recovery import (
+    resolve_checkpoint_data_dir,
+    resolve_checkpoint_parquet_path,
+)
 from src.storage.parquet_io import write_records_to_parquet
 from tests.helpers import assert_raises, make_fake_conn, make_indicator_record, resolve_dir
 
@@ -584,6 +588,44 @@ def test_partial_failure_isolation_and_reconnect_and_load_only(tmp_path=None):
     assert lo_harness["state_db"]["runs"]["run-1"]["status"] == "SUCCESS"
 
 
+def test_cross_platform_checkpoint_path_resolution(tmp_path=None):
+    local_dir = resolve_dir(tmp_path) / "cross_platform_data"
+    write_records_to_parquet(
+        "raw_worldbank_countries",
+        iter([flatten_country_row({"id": "VNM", "iso2Code": "VN", "name": "Viet Nam"})]),
+        output_dir=local_dir,
+        chunk_size=2,
+        batch_id="cp-b-1",
+        file_stem="raw_worldbank_countries",
+    )
+    expected_file = local_dir / "raw_worldbank_countries.parquet"
+    assert expected_file.exists()
+
+    # Simulate Linux container reading a checkpoint created on Windows
+    with patch("src.reliability.recovery._CURRENT_OS_NAME", "posix"):
+        resolved_dir = resolve_checkpoint_data_dir(
+            r"D:\code\personal_project\etl_world_bank\data", local_dir
+        )
+        assert resolved_dir == local_dir
+        resolved_file = resolve_checkpoint_parquet_path(
+            r"D:\code\personal_project\etl_world_bank\data\raw_worldbank_countries.parquet",
+            resolved_dir,
+            "raw_worldbank_countries",
+        )
+        assert resolved_file == expected_file and resolved_file.exists()
+
+    # Simulate Windows host reading a checkpoint created in Linux container
+    with patch("src.reliability.recovery._CURRENT_OS_NAME", "nt"):
+        resolved_dir = resolve_checkpoint_data_dir("/opt/project/data", local_dir)
+        assert resolved_dir == local_dir
+        resolved_file = resolve_checkpoint_parquet_path(
+            "/opt/project/data/raw_worldbank_countries.parquet",
+            resolved_dir,
+            "raw_worldbank_countries",
+        )
+        assert resolved_file == expected_file and resolved_file.exists()
+
+
 if __name__ == "__main__":
     test_checkpoint_and_auto_resume()
     test_incremental_new_indicators_and_fresh()
@@ -591,4 +633,5 @@ if __name__ == "__main__":
     test_recover_metadata_from_file_ready_parquet()
     test_load_stage_ensures_tables_once_and_parquet_cleanup()
     test_partial_failure_isolation_and_reconnect_and_load_only()
+    test_cross_platform_checkpoint_path_resolution()
     print("PIPELINE FLOW TESTS PASSED")

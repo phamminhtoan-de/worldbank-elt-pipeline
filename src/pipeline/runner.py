@@ -8,7 +8,11 @@ from src.pipeline.extract_stage import discover_indicators_and_last_updated, run
 from src.pipeline.load_only import run_load_only
 from src.pipeline.load_stage import run_load_stage
 from src.reliability.incremental import plan_incremental_tasks
-from src.reliability.recovery import build_failure_summary, mark_run_failed
+from src.reliability.recovery import (
+    build_failure_summary,
+    mark_run_failed,
+    resolve_checkpoint_data_dir,
+)
 from src.reliability.runs import create_or_resume_run, get_resumable_run_id
 from src.reliability.schema import ensure_state_schema
 from src.reliability.watermarks import get_previously_loaded_tasks, get_watermarks
@@ -175,7 +179,7 @@ def run_ingestion(
             )
 
     first_cp = next(iter(checkpoints.values()), {})
-    run_data_dir = Path(first_cp.get("run_data_dir") or base_data_dir)
+    run_data_dir = resolve_checkpoint_data_dir(first_cp.get("run_data_dir"), base_data_dir)
 
     logger.info(
         "Cấu hình ELT Ingestion | ingestion_run_id=%s | resumed=%s | target=%s | state_schema=%s | load_mode=%s | chunk_size=%s | indicators=%d | tasks=%d | source_id=%s | api_lastupdated=%s | run_data_dir=%s",
