@@ -1,0 +1,15 @@
+.git/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/
+logs/
+airflow/logs/
+dbt_transform/target/
+dbt_transform/dbt_packages/
+dbt_transform/logs/
+.env
+*.txt
+!requirements.txt
+*.md
