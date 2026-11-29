@@ -1,21 +1,21 @@
-# Lightweight Apache Airflow (LocalExecutor) for World Bank ELT + dbt
-# Usage:
-#   docker compose -f docker-compose.airflow.yml up -d --build
-#   Web UI: http://localhost:8080 (default: airflow / airflow)
+
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
 
 x-airflow-common: &airflow-common
   build:
     context: .
     dockerfile: airflow/Dockerfile
   image: worldbank-airflow:2.10.5
+  logging: *default-logging
   env_file:
-    - path: .env
-      required: true
-    - path: airflow/.env.airflow
-      required: false
+    - .env
   environment:
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
-    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-postgres:5432/airflow
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_PG_USER:-airflow}:${AIRFLOW_PG_PASSWORD:-airflow}@airflow-postgres:5432/${AIRFLOW_PG_DB:-airflow}
     AIRFLOW__CORE__DAGS_FOLDER: /opt/project/airflow/dags
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
@@ -39,14 +39,15 @@ x-airflow-common: &airflow-common
 services:
   airflow-postgres:
     image: postgres:16-alpine
+    logging: *default-logging
     environment:
-      POSTGRES_USER: airflow
-      POSTGRES_PASSWORD: airflow
-      POSTGRES_DB: airflow
+      POSTGRES_USER: ${AIRFLOW_PG_USER:-airflow}
+      POSTGRES_PASSWORD: ${AIRFLOW_PG_PASSWORD:-airflow}
+      POSTGRES_DB: ${AIRFLOW_PG_DB:-airflow}
     volumes:
       - airflow-postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      test: ["CMD-SHELL", "pg_isready -U ${AIRFLOW_PG_USER:-airflow} -d ${AIRFLOW_PG_DB:-airflow}"]
       interval: 10s
       retries: 5
       start_period: 5s
