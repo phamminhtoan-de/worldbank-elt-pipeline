@@ -10,13 +10,15 @@ import logging
 import re
 from datetime import datetime, timedelta
 
-from airflow import DAG
-from airflow.models.param import Param
-from airflow.operators.bash import BashOperator
-from airflow.operators.empty import EmptyOperator
-from airflow.operators.python import BranchPythonOperator
-from airflow.utils.task_group import TaskGroup
-from airflow.utils.trigger_rule import TriggerRule
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.providers.standard.operators.empty import EmptyOperator
+from airflow.providers.standard.operators.python import BranchPythonOperator
+from airflow.sdk import DAG, Param, TaskGroup
+
+try:
+    from airflow.sdk import TriggerRule
+except ImportError:
+    from airflow.utils.trigger_rule import TriggerRule
 
 PROJECT_DIR = "/opt/project"
 DBT_DIR = f"{PROJECT_DIR}/dbt_transform"
@@ -152,11 +154,13 @@ with DAG(
         execution_timeout=timedelta(minutes=1),
         bash_command=(
             f"cd {PROJECT_DIR} && "
-            f'{PIPELINE_PYTHON} -c "'
-            "from src.storage.database import open_db_connection; "
-            "conn = open_db_connection(); cur = conn.cursor(); cur.execute('SELECT 1'); conn.close(); "
-            "print('PostgreSQL WorldBank_DWH connection OK')"
-            '"'
+            f"{PIPELINE_PYTHON} - <<'PY'\n"
+            "from src.storage.database import open_db_connection\n"
+            "with open_db_connection() as conn:\n"
+            "    with conn.cursor() as cur:\n"
+            "        cur.execute('SELECT 1')\n"
+            "print('PostgreSQL WorldBank_DWH connection OK')\n"
+            "PY"
         ),
     )
 
