@@ -7,3 +7,5 @@ data/
 .pytest_cache/
 /tests/
 dbt_transform/.user.yml
+airflow/logs/
+airflow/.env.airflow
