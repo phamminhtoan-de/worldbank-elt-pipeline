@@ -464,6 +464,105 @@ err_silver_indicators as (
     where year is null or year not between 1960 and 2100
 ),
 
+-- ============================================================================
+-- 5. GOLD: business-rule anomalies on fact_indicator_values
+-- ============================================================================
+gold_fact_src as (
+    select
+        f.fact_key,
+        c.country_iso3,
+        c.country_name,
+        i.indicator_code,
+        i.indicator_name,
+        f.year_key as year,
+        f.indicator_value,
+        f.ingestion_run_id,
+        f.ingested_at
+    from {{ ref('fact_indicator_values') }} as f
+    inner join {{ ref('dim_country') }} as c
+        on f.country_key = c.country_key
+    inner join {{ ref('dim_indicator') }} as i
+        on f.indicator_key = i.indicator_key
+    where (
+        (i.indicator_code = 'SP.POP.TOTL' and f.indicator_value < 0)
+        or (i.indicator_code = 'NY.GDP.MKTP.CD' and f.indicator_value < 0)
+        or (i.indicator_code = 'SL.UEM.TOTL.ZS' and (f.indicator_value < 0 or f.indicator_value > 100))
+    )
+    {% if is_incremental() %}
+      and f.ingested_at > (
+          select coalesce(max(ingested_at), '1900-01-01'::timestamptz)
+          from {{ this }}
+          where layer = 'GOLD' and source_table = 'fact_indicator_values'
+      )
+    {% endif %}
+),
+
+err_gold_fact as (
+    select
+        'GOLD'::varchar as layer,
+        'fact_indicator_values'::varchar as source_table,
+        concat_ws(' | ', indicator_code, country_iso3, year::text) as record_key,
+        'NEGATIVE_POPULATION'::varchar as error_code,
+        'Population (SP.POP.TOTL) is negative: ' || indicator_value::text as error_reason,
+        'FLAGGED'::varchar as action_taken,
+        jsonb_build_object(
+            'fact_key', fact_key,
+            'country_iso3', country_iso3,
+            'country_name', country_name,
+            'indicator_code', indicator_code,
+            'year', year,
+            'indicator_value', indicator_value
+        ) as record_payload,
+        ingestion_run_id,
+        ingested_at
+    from gold_fact_src
+    where indicator_code = 'SP.POP.TOTL' and indicator_value < 0
+
+    union all
+
+    select
+        'GOLD'::varchar as layer,
+        'fact_indicator_values'::varchar as source_table,
+        concat_ws(' | ', indicator_code, country_iso3, year::text) as record_key,
+        'NEGATIVE_GDP'::varchar as error_code,
+        'GDP (NY.GDP.MKTP.CD) is negative: ' || indicator_value::text as error_reason,
+        'FLAGGED'::varchar as action_taken,
+        jsonb_build_object(
+            'fact_key', fact_key,
+            'country_iso3', country_iso3,
+            'country_name', country_name,
+            'indicator_code', indicator_code,
+            'year', year,
+            'indicator_value', indicator_value
+        ) as record_payload,
+        ingestion_run_id,
+        ingested_at
+    from gold_fact_src
+    where indicator_code = 'NY.GDP.MKTP.CD' and indicator_value < 0
+
+    union all
+
+    select
+        'GOLD'::varchar as layer,
+        'fact_indicator_values'::varchar as source_table,
+        concat_ws(' | ', indicator_code, country_iso3, year::text) as record_key,
+        'INVALID_UNEMPLOYMENT_RATE'::varchar as error_code,
+        'Unemployment rate (SL.UEM.TOTL.ZS) is outside [0, 100]: ' || indicator_value::text as error_reason,
+        'FLAGGED'::varchar as action_taken,
+        jsonb_build_object(
+            'fact_key', fact_key,
+            'country_iso3', country_iso3,
+            'country_name', country_name,
+            'indicator_code', indicator_code,
+            'year', year,
+            'indicator_value', indicator_value
+        ) as record_payload,
+        ingestion_run_id,
+        ingested_at
+    from gold_fact_src
+    where indicator_code = 'SL.UEM.TOTL.ZS' and (indicator_value < 0 or indicator_value > 100)
+),
+
 all_errors as (
     select * from err_bronze_countries
     union all
@@ -472,6 +571,8 @@ all_errors as (
     select * from err_bronze_indicators
     union all
     select * from err_silver_indicators
+    union all
+    select * from err_gold_fact
 )
 
 select

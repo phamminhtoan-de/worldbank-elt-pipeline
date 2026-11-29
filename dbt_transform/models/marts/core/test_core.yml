@@ -89,3 +89,41 @@ models:
       - name: weighting_factor
         data_tests:
           - not_null
+
+  - name: fact_indicator_values
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - country_key
+              - indicator_key
+              - year_key
+    columns:
+      - name: fact_key
+        data_tests:
+          - unique
+          - not_null
+      - name: country_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_country')
+                field: country_key
+      - name: indicator_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_indicator')
+                field: indicator_key
+      - name: year_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_year')
+                field: year_key
+      - name: indicator_value
+        data_tests:
+          - not_null
