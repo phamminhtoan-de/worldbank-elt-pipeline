@@ -1,0 +1,91 @@
+version: 2
+
+models:
+  - name: mart_country_macro_wide
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - country_iso3
+              - year
+    columns:
+      - name: country_iso3
+        data_tests:
+          - not_null
+      - name: year
+        data_tests:
+          - not_null
+
+  - name: mart_indicator_growth
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - country_iso3
+              - indicator_code
+              - year
+    columns:
+      - name: country_iso3
+        data_tests:
+          - not_null
+      - name: indicator_code
+        data_tests:
+          - not_null
+      - name: year
+        data_tests:
+          - not_null
+      - name: indicator_value
+        data_tests:
+          - not_null
+
+  - name: mart_region_income_summary
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - region_id
+              - income_level_id
+              - indicator_code
+              - year
+    columns:
+      - name: region_id
+        data_tests:
+          - not_null
+      - name: income_level_id
+        data_tests:
+          - not_null
+      - name: indicator_code
+        data_tests:
+          - not_null
+      - name: year
+        data_tests:
+          - not_null
+      - name: reporting_country_count
+        data_tests:
+          - not_null
+
+  - name: mart_data_coverage_by_indicator
+    columns:
+      - name: indicator_code
+        data_tests:
+          - unique
+          - not_null
+      - name: quality_tier
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['High', 'Medium', 'Low', 'Sparse']
+
+  - name: mart_data_coverage_by_country
+    columns:
+      - name: country_iso3
+        data_tests:
+          - unique
+          - not_null
+      - name: quality_tier
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['High', 'Medium', 'Low', 'Sparse']
