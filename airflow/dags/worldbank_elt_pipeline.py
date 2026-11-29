@@ -6,6 +6,8 @@ Supports 3 Bronze input modes via Airflow Params (`bronze_mode`):
   3. `skip_bronze`       : Skip Bronze ingestion and run dbt transformation only
 """
 
+import logging
+import re
 from datetime import datetime, timedelta
 
 from airflow import DAG
@@ -40,12 +42,50 @@ BRANCH_TASK_MAP = {
 }
 
 
+SAFE_REL_PATH_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
+logger = logging.getLogger("airflow.task")
+
+
+def validate_relative_data_dir(raw_dir: str) -> str:
+    """Validate that `params.data_dir` is a safe relative path without traversal."""
+    cleaned = (raw_dir or "").strip()
+    if (
+        not cleaned
+        or cleaned.startswith("/")
+        or ".." in cleaned.split("/")
+        or not SAFE_REL_PATH_RE.match(cleaned)
+    ):
+        raise ValueError(
+            f"Unsafe or invalid data_dir='{raw_dir}'. Must be a safe relative path (e.g. 'data')."
+        )
+    return cleaned
+
+
+def notify_task_failure(context: dict) -> None:
+    """Emit structured alert log on task failure (ready to hook into Slack/Discord/Email)."""
+    ti = context.get("task_instance")
+    dag_run = context.get("dag_run")
+    exc = context.get("exception")
+    logger.error(
+        "AIRFLOW TASK FAILURE | dag=%s | task=%s | run_id=%s | try=%s | error=%s | log_url=%s",
+        getattr(ti, "dag_id", "unknown"),
+        getattr(ti, "task_id", "unknown"),
+        getattr(dag_run, "run_id", "unknown"),
+        getattr(ti, "try_number", "unknown"),
+        exc,
+        getattr(ti, "log_url", "n/a"),
+    )
+
+
 def choose_bronze_branch(**context) -> str:
-    mode = context["params"].get("bronze_mode", "api_to_bronze")
+    params = context["params"]
+    mode = params.get("bronze_mode", "api_to_bronze")
     if mode not in BRANCH_TASK_MAP:
         raise ValueError(
             f"Unsupported bronze_mode='{mode}'. Expected one of {sorted(BRANCH_TASK_MAP)}."
         )
+    if mode in ("api_to_bronze", "parquet_to_bronze"):
+        validate_relative_data_dir(params.get("data_dir", "data"))
     return BRANCH_TASK_MAP[mode]
 
 
@@ -54,6 +94,9 @@ default_args = {
     "depends_on_past": False,
     "retries": 3,
     "retry_delay": timedelta(minutes=5),
+    "retry_exponential_backoff": True,
+    "max_retry_delay": timedelta(minutes=30),
+    "on_failure_callback": notify_task_failure,
 }
 
 with DAG(
@@ -103,8 +146,23 @@ with DAG(
         ),
     },
 ) as dag:
+    precheck_db = BashOperator(
+        task_id="precheck_db",
+        retries=0,
+        execution_timeout=timedelta(minutes=1),
+        bash_command=(
+            f"cd {PROJECT_DIR} && "
+            f'{PIPELINE_PYTHON} -c "'
+            "from src.storage.database import open_db_connection; "
+            "conn = open_db_connection(); cur = conn.cursor(); cur.execute('SELECT 1'); conn.close(); "
+            "print('PostgreSQL WorldBank_DWH connection OK')"
+            '"'
+        ),
+    )
+
     dbt_deps = BashOperator(
         task_id="dbt_deps",
+        execution_timeout=timedelta(minutes=5),
         bash_command=(
             f'if [ ! -d "{DBT_DIR}/dbt_packages/dbt_utils" ] '
             '|| [ "{{ params.dbt_full_refresh }}" = "True" ]; then '
@@ -120,6 +178,7 @@ with DAG(
 
     extract_api_to_bronze = BashOperator(
         task_id="extract_api_to_bronze",
+        execution_timeout=timedelta(hours=3),
         bash_command=(
             f"cd {PROJECT_DIR} && "
             f'{PIPELINE_PYTHON} main.py '
@@ -131,6 +190,7 @@ with DAG(
 
     load_parquet_to_bronze = BashOperator(
         task_id="load_parquet_to_bronze",
+        execution_timeout=timedelta(minutes=45),
         bash_command=(
             f"cd {PROJECT_DIR} && "
             f'{PIPELINE_PYTHON} main.py --load-only '
@@ -147,6 +207,7 @@ with DAG(
         dbt_silver = BashOperator(
             task_id="dbt_silver",
             trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
+            execution_timeout=timedelta(minutes=45),
             bash_command=(
                 f"{PIPELINE_DBT} run --select tag:silver{fr_flag} "
                 f"{dbt_target_flags('dbt_silver')}"
@@ -155,6 +216,7 @@ with DAG(
 
         dbt_gold_core = BashOperator(
             task_id="dbt_gold_core",
+            execution_timeout=timedelta(minutes=20),
             bash_command=(
                 f"{PIPELINE_DBT} run --select tag:gold_core{fr_flag} "
                 f"{dbt_target_flags('dbt_gold_core')}"
@@ -164,6 +226,7 @@ with DAG(
         # 3 independent downstream branches executed in parallel by LocalExecutor
         dbt_gold_fast = BashOperator(
             task_id="dbt_gold_fast",
+            execution_timeout=timedelta(minutes=20),
             bash_command=(
                 f"{PIPELINE_DBT} run --select tag:gold_fast --exclude tag:heavy "
                 f"{dbt_target_flags('dbt_gold_fast')}"
@@ -172,6 +235,7 @@ with DAG(
 
         dbt_gold_heavy = BashOperator(
             task_id="dbt_gold_heavy",
+            execution_timeout=timedelta(minutes=45),
             bash_command=(
                 f"{PIPELINE_DBT} run --select tag:heavy{fr_flag} "
                 f"{dbt_target_flags('dbt_gold_heavy')}"
@@ -180,6 +244,7 @@ with DAG(
 
         dbt_dq_errors = BashOperator(
             task_id="dbt_dq_errors",
+            execution_timeout=timedelta(minutes=20),
             bash_command=(
                 f"{PIPELINE_DBT} run --select tag:dq_errors{fr_flag} "
                 f"{dbt_target_flags('dbt_dq_errors')}"
@@ -188,11 +253,13 @@ with DAG(
 
         dbt_test = BashOperator(
             task_id="dbt_test",
+            execution_timeout=timedelta(minutes=20),
             bash_command=f"{PIPELINE_DBT} test {dbt_target_flags('dbt_test')}",
         )
 
         dbt_docs_generate = BashOperator(
             task_id="dbt_docs_generate",
+            execution_timeout=timedelta(minutes=10),
             bash_command=(
                 f"{PIPELINE_DBT} docs generate "
                 f"{DBT_BASE_FLAGS} --target-path {DBT_DIR}/target"
@@ -202,6 +269,6 @@ with DAG(
         dbt_silver >> dbt_gold_core >> [dbt_gold_fast, dbt_gold_heavy, dbt_dq_errors]
         [dbt_gold_fast, dbt_gold_heavy, dbt_dq_errors] >> dbt_test >> dbt_docs_generate
 
-    dbt_deps >> branch_bronze_mode
+    precheck_db >> dbt_deps >> branch_bronze_mode
     branch_bronze_mode >> [extract_api_to_bronze, load_parquet_to_bronze, skip_bronze_noop]
     [extract_api_to_bronze, load_parquet_to_bronze, skip_bronze_noop] >> dbt_silver
