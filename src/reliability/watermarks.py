@@ -16,6 +16,12 @@ def table_has_rows(cur, schema, table_name):
     return bool(cur.fetchone())
 
 
+def _is_table_populated(cur, target_schema, table_name, cache):
+    if table_name not in cache:
+        cache[table_name] = table_has_rows(cur, target_schema, table_name)
+    return cache[table_name]
+
+
 def get_previously_loaded_tasks(conn, state_schema, target_schema, exclude_run_id=None):
     runs_ref = table_ref(state_schema, RUNS_TABLE)
     cp_ref = table_ref(state_schema, CHECKPOINTS_TABLE)
@@ -33,15 +39,12 @@ def get_previously_loaded_tasks(conn, state_schema, target_schema, exclude_run_i
                 ).format(cp_ref, runs_ref, exclude_clause),
                 params,
             )
-            rows = cur.fetchall()
             table_ready = {}
-            loaded_tasks = set()
-            for task_key, table_name in rows:
-                if table_name not in table_ready:
-                    table_ready[table_name] = table_has_rows(cur, target_schema, table_name)
-                if table_ready[table_name]:
-                    loaded_tasks.add(task_key)
-            return loaded_tasks
+            return {
+                task_key
+                for task_key, table_name in cur.fetchall()
+                if _is_table_populated(cur, target_schema, table_name, table_ready)
+            }
 
 
 def upsert_watermark_in_cur(
@@ -103,18 +106,15 @@ def get_watermarks(conn, state_schema, target_schema, exclude_run_id=None):
                 ).format(wm_ref, exclude_clause),
                 params,
             )
-            rows = cur.fetchall()
             table_ready = {}
-            watermarks = {}
-            for task_key, table_name, indicator_code, last_loaded_year, api_last_updated, last_run_id in rows:
-                if table_name not in table_ready:
-                    table_ready[table_name] = table_has_rows(cur, target_schema, table_name)
-                if table_ready[table_name]:
-                    watermarks[task_key] = {
-                        "table_name": table_name,
-                        "indicator_code": indicator_code,
-                        "last_loaded_year": last_loaded_year,
-                        "api_last_updated": api_last_updated or "",
-                        "last_run_id": last_run_id,
-                    }
-            return watermarks
+            return {
+                task_key: {
+                    "table_name": table_name,
+                    "indicator_code": indicator_code,
+                    "last_loaded_year": last_loaded_year,
+                    "api_last_updated": api_last_updated or "",
+                    "last_run_id": last_run_id,
+                }
+                for task_key, table_name, indicator_code, last_loaded_year, api_last_updated, last_run_id in cur.fetchall()
+                if _is_table_populated(cur, target_schema, table_name, table_ready)
+            }

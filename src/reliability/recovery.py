@@ -70,18 +70,13 @@ def resolve_checkpoint_data_dir(stored_dir, base_data_dir) -> Path:
 def resolve_checkpoint_parquet_path(stored_path, base_data_dir, task_key: str) -> Path:
     base = Path(base_data_dir)
     default_path = base / f"{task_key}.parquet"
-    if not stored_path:
-        return default_path
-
-    raw = str(stored_path).strip()
+    raw = str(stored_path or "").strip()
     if not raw:
         return default_path
 
     foreign = _is_foreign_os_path(raw)
-    if not foreign:
-        candidate = Path(raw)
-        if candidate.exists():
-            return candidate
+    if not foreign and Path(raw).exists():
+        return Path(raw)
 
     filename = PureWindowsPath(raw.replace("/", "\\")).name
     if filename:
@@ -100,6 +95,21 @@ def resolve_checkpoint_parquet_path(stored_path, base_data_dir, task_key: str) -
     if foreign:
         return (base / filename) if filename else default_path
     return Path(raw)
+
+
+def _save_extract_checkpoint_with_conn(
+    state_schema,
+    *,
+    conn=None,
+    open_conn_fn=None,
+    **checkpoint_kwargs,
+):
+    if not is_conn_unusable(conn):
+        save_extract_checkpoint(conn, state_schema, **checkpoint_kwargs)
+        return
+    opener = open_conn_fn or open_db_connection
+    with opener() as active_conn:
+        save_extract_checkpoint(active_conn, state_schema, **checkpoint_kwargs)
 
 
 def try_recover_extracted_parquet(
@@ -122,17 +132,16 @@ def try_recover_extracted_parquet(
 
     status = cp.get("extract_status")
     expected_batch_id = cp.get("batch_id")
-    if status != "EXTRACTED":
+    if status != "EXTRACTED" and expected_batch_id:
         file_batch_id = read_parquet_file_batch_id(candidate_path)
-        if expected_batch_id and file_batch_id != expected_batch_id:
-            if status == "PENDING" and not cp.get("parquet_path"):
-                return None
-            logger.warning(
-                "[RE-EXTRACT] File Parquet %s có batch_id=%s không khớp (%s); sẽ tải lại từ API.",
-                candidate_path,
-                file_batch_id,
-                expected_batch_id,
-            )
+        if file_batch_id != expected_batch_id:
+            if not (status == "PENDING" and not cp.get("parquet_path")):
+                logger.warning(
+                    "[RE-EXTRACT] File Parquet %s có batch_id=%s không khớp (%s); sẽ tải lại từ API.",
+                    candidate_path,
+                    file_batch_id,
+                    expected_batch_id,
+                )
             return None
 
     expected_rows = (
@@ -181,17 +190,14 @@ def try_recover_extracted_parquet(
         "status": "EXTRACTED",
         "task_key": task_key,
     }
-    if not is_conn_unusable(conn):
-        try:
-            save_extract_checkpoint(conn, effective_state_schema, **checkpoint_kwargs)
-        except Exception as err:
-            if not is_transient_db_error(err):
-                raise
-            with open_db_connection() as active_conn:
-                save_extract_checkpoint(active_conn, effective_state_schema, **checkpoint_kwargs)
-    else:
-        with open_db_connection() as active_conn:
-            save_extract_checkpoint(active_conn, effective_state_schema, **checkpoint_kwargs)
+    used_existing_conn = not is_conn_unusable(conn)
+    try:
+        _save_extract_checkpoint_with_conn(effective_state_schema, conn=conn, **checkpoint_kwargs)
+    except Exception as err:
+        if not used_existing_conn or not is_transient_db_error(err):
+            raise
+        _save_extract_checkpoint_with_conn(effective_state_schema, conn=None, **checkpoint_kwargs)
+
     cp["extract_status"] = "EXTRACTED"
     cp["parquet_path"] = str(candidate_path)
     cp["rows_extracted"] = recovered_rows
@@ -213,15 +219,15 @@ def save_extract_checkpoint_resilient(
     max_attempts=3,
     **checkpoint_kwargs,
 ):
-    opener = open_conn_fn or open_db_connection
     attempts = max(1, max_attempts)
     for attempt in range(1, attempts + 1):
         try:
-            if attempt == 1 and not is_conn_unusable(conn):
-                save_extract_checkpoint(conn, state_schema, **checkpoint_kwargs)
-            else:
-                with opener() as active_conn:
-                    save_extract_checkpoint(active_conn, state_schema, **checkpoint_kwargs)
+            _save_extract_checkpoint_with_conn(
+                state_schema,
+                conn=conn if attempt == 1 else None,
+                open_conn_fn=open_conn_fn,
+                **checkpoint_kwargs,
+            )
             return
         except Exception as err:
             if not is_transient_db_error(err) or attempt == attempts:
@@ -269,11 +275,12 @@ def record_extract_metadata_with_retry(
                     allow_empty=allow_empty,
                     expected_batch_id=batch_id,
                 )
-            if attempt == 1 and not is_conn_unusable(conn):
-                save_extract_checkpoint(conn, effective_state_schema, status="EXTRACTED", **checkpoint_kwargs)
-            else:
-                with open_db_connection() as retry_conn:
-                    save_extract_checkpoint(retry_conn, effective_state_schema, status="EXTRACTED", **checkpoint_kwargs)
+            _save_extract_checkpoint_with_conn(
+                effective_state_schema,
+                conn=conn if attempt == 1 else None,
+                status="EXTRACTED",
+                **checkpoint_kwargs,
+            )
             return
         except Exception as err:
             last_err = err
@@ -289,14 +296,13 @@ def record_extract_metadata_with_retry(
                 time.sleep(attempt)
 
     try:
-        with open_db_connection() as active_conn:
-            save_extract_checkpoint(
-                active_conn,
-                effective_state_schema,
-                status="FILE_READY",
-                error_message=str(last_err),
-                **checkpoint_kwargs,
-            )
+        _save_extract_checkpoint_with_conn(
+            effective_state_schema,
+            conn=None,
+            status="FILE_READY",
+            error_message=str(last_err),
+            **checkpoint_kwargs,
+        )
     except Exception as state_err:
         logger.warning(
             "[FILE_READY] %s giữ nguyên file Parquet %s (chưa ghi được metadata: %s)",
