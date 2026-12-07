@@ -25,6 +25,24 @@ DBT_BASE_FLAGS = (
 )
 
 FR_FLAG = "{% if params.dbt_full_refresh %} --full-refresh{% endif %}"
+FRESH_FIRST_TRY_FLAG = "{% if params.fresh and ti.try_number == 1 %} --fresh{% endif %}"
+
+
+def make_bronze_bash_cmd(*, load_only: bool = False) -> str:
+    if load_only:
+        return (
+            f"cd {PROJECT_DIR} && "
+            f'{PIPELINE_PYTHON} main.py --load-only '
+            '--data-dir "{{ params.data_dir }}"'
+            f"{FRESH_FIRST_TRY_FLAG}"
+        )
+    return (
+        f"cd {PROJECT_DIR} && "
+        f'{PIPELINE_PYTHON} main.py '
+        '--data-dir "{{ params.data_dir }}" '
+        "--max-indicators {{ params.max_indicators }}"
+        f"{FRESH_FIRST_TRY_FLAG}"
+    )
 
 
 def dbt_target_flags(task_name: str) -> str:
@@ -193,24 +211,13 @@ with DAG(
     extract_api_to_bronze = BashOperator(
         task_id="extract_api_to_bronze",
         execution_timeout=timedelta(hours=3),
-        bash_command=(
-            f"cd {PROJECT_DIR} && "
-            f'{PIPELINE_PYTHON} main.py '
-            '--data-dir "{{ params.data_dir }}" '
-            "--max-indicators {{ params.max_indicators }}"
-            "{% if params.fresh and ti.try_number == 1 %} --fresh{% endif %}"
-        ),
+        bash_command=make_bronze_bash_cmd(load_only=False),
     )
 
     load_parquet_to_bronze = BashOperator(
         task_id="load_parquet_to_bronze",
         execution_timeout=timedelta(minutes=45),
-        bash_command=(
-            f"cd {PROJECT_DIR} && "
-            f'{PIPELINE_PYTHON} main.py --load-only '
-            '--data-dir "{{ params.data_dir }}"'
-            "{% if params.fresh and ti.try_number == 1 %} --fresh{% endif %}"
-        ),
+        bash_command=make_bronze_bash_cmd(load_only=True),
     )
 
     skip_bronze_noop = EmptyOperator(task_id="skip_bronze_noop")
@@ -218,7 +225,7 @@ with DAG(
     with TaskGroup(
         group_id="silver_layer",
         tooltip="Silver Layer — Staging & Intermediate (5 bảng)",
-    ) as silver_layer:
+    ):
         stg_countries = make_dbt_model_task(
             "stg_worldbank_countries",
             timeout_min=15,
@@ -244,7 +251,7 @@ with DAG(
     with TaskGroup(
         group_id="gold_star_schema",
         tooltip="Gold Core — Star Schema Dimensions, Bridge & Fact (6 bảng)",
-    ) as gold_star_schema:
+    ):
         dim_country = make_dbt_model_task("dim_country", timeout_min=15)
         dim_indicator = make_dbt_model_task("dim_indicator", timeout_min=20)
         dim_year = make_dbt_model_task("dim_year", timeout_min=15)
@@ -266,7 +273,7 @@ with DAG(
     with TaskGroup(
         group_id="gold_analytics_marts",
         tooltip="Gold Analytics — Macro & Data Coverage Marts (5 bảng)",
-    ) as gold_analytics_marts:
+    ):
         mart_macro_wide = make_dbt_model_task("mart_country_macro_wide", timeout_min=25)
         mart_growth = make_dbt_model_task(
             "mart_indicator_growth",
@@ -294,7 +301,7 @@ with DAG(
     with TaskGroup(
         group_id="quality_and_docs",
         tooltip="Error Quarantine, Data Quality Tests & dbt Docs (3 tasks)",
-    ) as quality_and_docs:
+    ):
         dq_errors = make_dbt_model_task(
             "dq_error_logs",
             is_incremental=True,
