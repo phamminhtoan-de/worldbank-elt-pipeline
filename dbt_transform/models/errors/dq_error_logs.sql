@@ -13,13 +13,7 @@
 }}
 
 with country_iso2_lookup as (
-    select
-        country_iso2,
-        min(country_iso3) as recovered_country_iso3
-    from {{ ref('stg_worldbank_countries') }}
-    where country_iso2 is not null
-    group by country_iso2
-    having count(*) = 1
+{{ country_iso2_lookup('recovered_country_iso3') }}
 ),
 
 bronze_countries_src as (
@@ -136,7 +130,6 @@ bronze_meta_src as (
         indicator_code,
         indicator_name,
         source_id,
-        source_name,
         ingestion_run_id,
         extracted_at,
         ingested_at
@@ -205,13 +198,11 @@ err_bronze_meta as (
 bronze_ind_bad_src as (
     select
         indicator_code,
-        indicator_name,
         country_iso3,
         country_iso2,
         country_name,
         year,
         value,
-        source_id,
         ingestion_run_id,
         extracted_at,
         ingested_at
@@ -458,7 +449,6 @@ gold_fact_src as (
         c.country_iso3,
         c.country_name,
         i.indicator_code,
-        i.indicator_name,
         f.year_key as year,
         f.indicator_value,
         f.ingestion_run_id,
@@ -487,8 +477,16 @@ err_gold_fact as (
         'GOLD'::varchar as layer,
         'fact_indicator_values'::varchar as source_table,
         concat_ws(' | ', indicator_code, country_iso3, year::text) as record_key,
-        'NEGATIVE_POPULATION'::varchar as error_code,
-        'Population (SP.POP.TOTL) is negative: ' || indicator_value::text as error_reason,
+        case indicator_code
+            when 'SP.POP.TOTL' then 'NEGATIVE_POPULATION'
+            when 'NY.GDP.MKTP.CD' then 'NEGATIVE_GDP'
+            when 'SL.UEM.TOTL.ZS' then 'INVALID_UNEMPLOYMENT_RATE'
+        end::varchar as error_code,
+        case indicator_code
+            when 'SP.POP.TOTL' then 'Population (SP.POP.TOTL) is negative: ' || indicator_value::text
+            when 'NY.GDP.MKTP.CD' then 'GDP (NY.GDP.MKTP.CD) is negative: ' || indicator_value::text
+            when 'SL.UEM.TOTL.ZS' then 'Unemployment rate (SL.UEM.TOTL.ZS) is outside [0, 100]: ' || indicator_value::text
+        end as error_reason,
         'FLAGGED'::varchar as action_taken,
         jsonb_build_object(
             'fact_key', fact_key,
@@ -501,51 +499,6 @@ err_gold_fact as (
         ingestion_run_id,
         ingested_at
     from gold_fact_src
-    where indicator_code = 'SP.POP.TOTL' and indicator_value < 0
-
-    union all
-
-    select
-        'GOLD'::varchar as layer,
-        'fact_indicator_values'::varchar as source_table,
-        concat_ws(' | ', indicator_code, country_iso3, year::text) as record_key,
-        'NEGATIVE_GDP'::varchar as error_code,
-        'GDP (NY.GDP.MKTP.CD) is negative: ' || indicator_value::text as error_reason,
-        'FLAGGED'::varchar as action_taken,
-        jsonb_build_object(
-            'fact_key', fact_key,
-            'country_iso3', country_iso3,
-            'country_name', country_name,
-            'indicator_code', indicator_code,
-            'year', year,
-            'indicator_value', indicator_value
-        ) as record_payload,
-        ingestion_run_id,
-        ingested_at
-    from gold_fact_src
-    where indicator_code = 'NY.GDP.MKTP.CD' and indicator_value < 0
-
-    union all
-
-    select
-        'GOLD'::varchar as layer,
-        'fact_indicator_values'::varchar as source_table,
-        concat_ws(' | ', indicator_code, country_iso3, year::text) as record_key,
-        'INVALID_UNEMPLOYMENT_RATE'::varchar as error_code,
-        'Unemployment rate (SL.UEM.TOTL.ZS) is outside [0, 100]: ' || indicator_value::text as error_reason,
-        'FLAGGED'::varchar as action_taken,
-        jsonb_build_object(
-            'fact_key', fact_key,
-            'country_iso3', country_iso3,
-            'country_name', country_name,
-            'indicator_code', indicator_code,
-            'year', year,
-            'indicator_value', indicator_value
-        ) as record_payload,
-        ingestion_run_id,
-        ingested_at
-    from gold_fact_src
-    where indicator_code = 'SL.UEM.TOTL.ZS' and (indicator_value < 0 or indicator_value > 100)
 ),
 
 all_errors as (

@@ -11,13 +11,7 @@
 }}
 
 with country_iso2_lookup as (
-    select
-        country_iso2,
-        min(country_iso3) as country_iso3
-    from {{ ref('stg_worldbank_countries') }}
-    where country_iso2 is not null
-    group by country_iso2
-    having count(*) = 1
+{{ country_iso2_lookup() }}
 ),
 
 source_rows as (
