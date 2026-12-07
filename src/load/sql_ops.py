@@ -3,7 +3,7 @@ from psycopg import sql
 from src.storage.database import TABLE_PRIMARY_KEYS, table_ref
 
 
-def validate_loaded_batch_in_cur(cur, *, table_name, expected_rows, rows_loaded):
+def validate_loaded_batch(*, table_name, expected_rows, rows_loaded):
     if expected_rows is not None and rows_loaded != expected_rows:
         raise ValueError(
             f"Data Quality lỗi tại bảng '{table_name}': số dòng nạp vào DB ({rows_loaded}) không khớp số dòng nguồn ({expected_rows})."

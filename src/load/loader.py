@@ -5,7 +5,7 @@ import pandas as pd
 from psycopg import sql
 import pyarrow.parquet as pq
 
-from src.config.logger import get_logger, log_step
+from src.config.logger import get_logger
 from src.config.settings import VALID_LOAD_MODES, settings
 from src.load.serializer import (
     attach_missing_raw_payload,
@@ -15,7 +15,7 @@ from src.load.sql_ops import (
     batch_already_loaded_in_cur,
     prepare_copy_target,
     upsert_from_temp_table,
-    validate_loaded_batch_in_cur,
+    validate_loaded_batch,
 )
 from src.reliability.checkpoints import (
     record_load_failure,
@@ -24,13 +24,11 @@ from src.reliability.checkpoints import (
 from src.reliability.watermarks import upsert_watermark_in_cur
 from src.storage.database import (
     ensure_raw_table,
-    ensure_schema,
     is_conn_unusable,
     is_transient_db_error,
     open_db_connection,
 )
 from src.storage.parquet_io import (
-    discover_parquet_files,
     iter_parquet_dataframe_chunks,
     read_parquet_batch_id,
 )
@@ -55,6 +53,87 @@ def extract_chunk_metrics(chunk):
     return max_year, max_lu
 
 
+def _resolve_copy_columns(columns, batch_id, should_auto_populate):
+    has_batch_col = "batch_id" in columns
+    need_raw_payload = ("raw_payload" not in columns) and should_auto_populate
+    copy_columns = tuple(columns)
+    if need_raw_payload:
+        copy_columns = (*copy_columns, "raw_payload")
+    if not has_batch_col:
+        copy_columns = (*copy_columns, "batch_id")
+    serialize_columns = (
+        copy_columns if has_batch_col else tuple(col for col in copy_columns if col != "batch_id")
+    )
+    extra_batch_id = None if has_batch_col else batch_id
+    return copy_columns, serialize_columns, need_raw_payload, extra_batch_id
+
+
+def _stream_copy_chunks(
+    cur,
+    *,
+    copy_target,
+    copy_columns,
+    serialize_columns,
+    source_columns,
+    extra_batch_id,
+    need_raw_payload,
+    chunks_iter,
+    full_table,
+):
+    rows_loaded = 0
+    chunk_count = 0
+    observed_max_year = None
+    observed_last_updated = ""
+    copy_query = sql.SQL("COPY {} ({}) FROM STDIN WITH (FORMAT CSV, NULL '')").format(
+        copy_target, sql.SQL(", ").join(sql.Identifier(col) for col in copy_columns)
+    )
+    with cur.copy(copy_query) as copy:
+        for chunk in chunks_iter:
+            if len(chunk) == 0:
+                continue
+            chunk_for_copy = (
+                attach_missing_raw_payload(chunk, source_columns) if need_raw_payload else chunk
+            )
+            chunk_max_year, chunk_lu = extract_chunk_metrics(chunk_for_copy)
+            if chunk_max_year is not None and (
+                observed_max_year is None or chunk_max_year > observed_max_year
+            ):
+                observed_max_year = chunk_max_year
+            if chunk_lu > observed_last_updated:
+                observed_last_updated = chunk_lu
+            copy.write(
+                serialize_dataframe_chunk(chunk_for_copy, serialize_columns, extra_batch_id)
+            )
+            rows_loaded += len(chunk_for_copy)
+            chunk_count += 1
+            logger.info(
+                "  -> %s | Đã stream chunk %d (+%d dòng, tổng %s dòng)",
+                full_table,
+                chunk_count,
+                len(chunk),
+                f"{rows_loaded:,}",
+            )
+    return rows_loaded, observed_max_year, observed_last_updated
+
+
+def _record_load_error_resilient(conn, state_schema, fail_kwargs):
+    try:
+        if not is_conn_unusable(conn):
+            try:
+                record_load_failure(conn, state_schema, **fail_kwargs)
+                return
+            except Exception:
+                pass
+        with open_db_connection() as err_conn:
+            record_load_failure(err_conn, state_schema, **fail_kwargs)
+    except Exception as state_err:
+        logger.warning(
+            "Không thể ghi lỗi vào bảng checkpoint %s.ingestion_checkpoints: %s",
+            state_schema,
+            state_err,
+        )
+
+
 def stream_chunks_to_postgres(
     conn,
     *,
@@ -70,7 +149,6 @@ def stream_chunks_to_postgres(
     task_key=None,
     indicator_code=None,
     expected_rows=None,
-    watermark_year=None,
     api_last_updated=None,
     auto_populate_raw_payload=None,
     skip_duplicate_batch=None,
@@ -78,16 +156,14 @@ def stream_chunks_to_postgres(
     suppress_transient_failure_log=False,
 ):
     if load_mode not in VALID_LOAD_MODES:
-        raise ValueError(f"load_mode không hợp lệ: '{load_mode}'. Chỉ chấp nhận {sorted(VALID_LOAD_MODES)}.")
+        raise ValueError(
+            f"load_mode không hợp lệ: '{load_mode}'. Chỉ chấp nhận {sorted(VALID_LOAD_MODES)}."
+        )
 
     full_table = f"{schema}.{table_name}"
     resolved_task_key = task_key or table_name
     started_at = datetime.now(timezone.utc)
     start_perf = time.perf_counter()
-    rows_loaded = 0
-    chunk_count = 0
-    observed_max_year = None
-    observed_last_updated = ""
 
     should_auto_populate = (
         settings.backfill_parquet_auto_populate_raw_payload
@@ -97,18 +173,9 @@ def stream_chunks_to_postgres(
     should_skip_duplicate = (
         settings.elt_skip_duplicate_batch if skip_duplicate_batch is None else skip_duplicate_batch
     )
-    has_batch_col = "batch_id" in columns
-    has_raw_payload = "raw_payload" in columns
-    need_raw_payload = (not has_raw_payload) and should_auto_populate
-    copy_columns = tuple(columns)
-    if need_raw_payload:
-        copy_columns = (*copy_columns, "raw_payload")
-    if not has_batch_col:
-        copy_columns = (*copy_columns, "batch_id")
-    serialize_columns = (
-        copy_columns if has_batch_col else tuple(col for col in copy_columns if col != "batch_id")
+    copy_columns, serialize_columns, need_raw_payload, extra_batch_id = _resolve_copy_columns(
+        columns, batch_id, should_auto_populate
     )
-    extra_batch_id = None if has_batch_col else batch_id
 
     try:
         with conn.transaction():
@@ -147,42 +214,26 @@ def stream_chunks_to_postgres(
                     )
                     return 0
 
-                copy_target, temp_table = prepare_copy_target(cur, schema, table_name, load_mode, indicator_code)
-                copy_query = sql.SQL("COPY {} ({}) FROM STDIN WITH (FORMAT CSV, NULL '')").format(
-                    copy_target, sql.SQL(", ").join(sql.Identifier(col) for col in copy_columns)
+                copy_target, temp_table = prepare_copy_target(
+                    cur, schema, table_name, load_mode, indicator_code
                 )
-                with cur.copy(copy_query) as copy:
-                    for chunk in chunks_iter:
-                        if len(chunk) == 0:
-                            continue
-                        chunk_for_copy = (
-                            attach_missing_raw_payload(chunk, columns) if need_raw_payload else chunk
-                        )
-                        chunk_max_year, chunk_lu = extract_chunk_metrics(chunk_for_copy)
-                        if chunk_max_year is not None and (
-                            observed_max_year is None or chunk_max_year > observed_max_year
-                        ):
-                            observed_max_year = chunk_max_year
-                        if chunk_lu > observed_last_updated:
-                            observed_last_updated = chunk_lu
-                        copy.write(
-                            serialize_dataframe_chunk(chunk_for_copy, serialize_columns, extra_batch_id)
-                        )
-                        rows_loaded += len(chunk_for_copy)
-                        chunk_count += 1
-                        logger.info(
-                            "  -> %s | Đã stream chunk %d (+%d dòng, tổng %s dòng)",
-                            full_table,
-                            chunk_count,
-                            len(chunk),
-                            f"{rows_loaded:,}",
-                        )
+                rows_loaded, observed_max_year, observed_last_updated = _stream_copy_chunks(
+                    cur,
+                    copy_target=copy_target,
+                    copy_columns=copy_columns,
+                    serialize_columns=serialize_columns,
+                    source_columns=columns,
+                    extra_batch_id=extra_batch_id,
+                    need_raw_payload=need_raw_payload,
+                    chunks_iter=chunks_iter,
+                    full_table=full_table,
+                )
 
                 if load_mode == "upsert" and rows_loaded > 0:
                     upsert_from_temp_table(cur, schema, table_name, temp_table, copy_columns)
 
-                validate_loaded_batch_in_cur(
-                    cur, table_name=table_name, expected_rows=expected_rows, rows_loaded=rows_loaded
+                validate_loaded_batch(
+                    table_name=table_name, expected_rows=expected_rows, rows_loaded=rows_loaded
                 )
 
                 duration = time.perf_counter() - start_perf
@@ -216,7 +267,13 @@ def stream_chunks_to_postgres(
                             last_run_id=ingestion_run_id,
                         )
 
-        logger.info("  -> Đã nạp %s dòng vào %s (mode=%s, batch_id=%s).", f"{rows_loaded:,}", full_table, load_mode, batch_id)
+        logger.info(
+            "  -> Đã nạp %s dòng vào %s (mode=%s, batch_id=%s).",
+            f"{rows_loaded:,}",
+            full_table,
+            load_mode,
+            batch_id,
+        )
         return rows_loaded
 
     except Exception as err:
@@ -225,30 +282,21 @@ def stream_chunks_to_postgres(
         if suppress_transient_failure_log and is_transient_db_error(err):
             raise
         if state_schema and ingestion_run_id:
-            fail_kwargs = {
-                "ingestion_run_id": ingestion_run_id,
-                "table_name": table_name,
-                "batch_id": batch_id,
-                "parquet_path": parquet_path,
-                "started_at": started_at,
-                "finished_at": finished_at,
-                "duration_seconds": duration,
-                "error_message": str(err),
-                "task_key": resolved_task_key,
-            }
-            try:
-                recorded = False
-                if not is_conn_unusable(conn):
-                    try:
-                        record_load_failure(conn, state_schema, **fail_kwargs)
-                        recorded = True
-                    except Exception:
-                        pass
-                if not recorded:
-                    with open_db_connection() as err_conn:
-                        record_load_failure(err_conn, state_schema, **fail_kwargs)
-            except Exception as state_err:
-                logger.warning("Không thể ghi lỗi vào bảng checkpoint %s.ingestion_checkpoints: %s", state_schema, state_err)
+            _record_load_error_resilient(
+                conn,
+                state_schema,
+                {
+                    "ingestion_run_id": ingestion_run_id,
+                    "table_name": table_name,
+                    "batch_id": batch_id,
+                    "parquet_path": parquet_path,
+                    "started_at": started_at,
+                    "finished_at": finished_at,
+                    "duration_seconds": duration,
+                    "error_message": str(err),
+                    "task_key": resolved_task_key,
+                },
+            )
         raise
 
 
@@ -265,7 +313,6 @@ def load_parquet_to_postgres(
     ingestion_run_id=None,
     task_key=None,
     indicator_code=None,
-    watermark_year=None,
     api_last_updated=None,
     auto_populate_raw_payload=None,
     skip_duplicate_batch=None,
@@ -303,63 +350,9 @@ def load_parquet_to_postgres(
         task_key=task_key,
         indicator_code=resolved_indicator,
         expected_rows=expected_rows,
-        watermark_year=watermark_year,
         api_last_updated=api_last_updated,
         auto_populate_raw_payload=auto_populate_raw_payload,
         skip_duplicate_batch=skip_duplicate_batch,
         ensure_table=ensure_table,
         suppress_transient_failure_log=suppress_transient_failure_log,
     )
-
-
-def load_parquet_files(
-    parquet_paths=None,
-    *,
-    batch_id,
-    schema=None,
-    load_mode=None,
-    chunk_size=None,
-    state_schema=None,
-    ingestion_run_id=None,
-):
-    target_schema = schema or settings.tgt_db_schema
-    effective_mode = (load_mode or settings.elt_load_mode).lower()
-    if effective_mode not in VALID_LOAD_MODES:
-        raise ValueError(f"load_mode không hợp lệ: '{effective_mode}'. Chỉ chấp nhận {sorted(VALID_LOAD_MODES)}.")
-
-    paths = [Path(p) for p in parquet_paths] if parquet_paths is not None else discover_parquet_files()
-    unique_tables = tuple(dict.fromkeys(path.stem.split("__", 1)[0] for path in paths))
-    loaded_counts = {}
-
-    with log_step(logger, f"Kết nối PostgreSQL ({settings.db_dsn_safe})"):
-        with open_db_connection() as conn:
-            with log_step(logger, f"Đảm bảo schema '{target_schema}'"):
-                with conn.transaction():
-                    with conn.cursor() as cur:
-                        ensure_schema(cur, target_schema)
-                        for table_name in unique_tables:
-                            ensure_raw_table(cur, target_schema, table_name)
-
-            for path in paths:
-                parts = path.stem.split("__", 1)
-                table_name = parts[0]
-                indicator_code = parts[1] if len(parts) > 1 else None
-                with log_step(logger, f"Stream Parquet {path.name} -> {target_schema}.{table_name}"):
-                    rows_loaded = load_parquet_to_postgres(
-                        conn,
-                        path,
-                        batch_id=batch_id,
-                        schema=target_schema,
-                        load_mode=effective_mode,
-                        table_name=table_name,
-                        chunk_size=chunk_size,
-                        state_schema=state_schema,
-                        ingestion_run_id=ingestion_run_id,
-                        task_key=path.stem,
-                        indicator_code=indicator_code,
-                        ensure_table=False,
-                    )
-                loaded_counts[table_name] = loaded_counts.get(table_name, 0) + rows_loaded
-
-    logger.info("Đã đóng kết nối PostgreSQL.")
-    return loaded_counts

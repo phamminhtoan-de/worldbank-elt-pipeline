@@ -85,7 +85,6 @@ def run_load_stage(
 
                 parquet_path = parquet_paths[task_key]
                 task_mode = task_overrides.get(task_key, {}).get("load_mode", effective_mode)
-                task_wm_year = config_end_year if table_name == "raw_worldbank_indicators" else None
 
                 rows_loaded = None
                 for attempt in range(1, max_db_retries + 1):
@@ -108,7 +107,6 @@ def run_load_stage(
                                 ingestion_run_id=ingestion_run_id,
                                 task_key=task_key,
                                 indicator_code=indicator_code,
-                                watermark_year=task_wm_year,
                                 api_last_updated=current_api_updated,
                                 auto_populate_raw_payload=active_settings.backfill_parquet_auto_populate_raw_payload,
                                 skip_duplicate_batch=active_settings.elt_skip_duplicate_batch,
