@@ -21,10 +21,6 @@ def serialize_dataframe_chunk(df_or_records, columns, batch_id=None):
     return df.to_csv(index=False, header=False, na_rep="", lineterminator="\n")
 
 
-def serialize_records_chunk(records, columns, batch_id=None):
-    return serialize_dataframe_chunk(records, columns, batch_id=batch_id)
-
-
 def attach_missing_raw_payload(chunk, source_columns):
     df = chunk.copy() if isinstance(chunk, pd.DataFrame) else pd.DataFrame(list(chunk))
     if "raw_payload" in df.columns:

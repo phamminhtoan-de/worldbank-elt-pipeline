@@ -8,10 +8,8 @@ import pyarrow.parquet as pq
 from src.config.logger import get_logger, log_step
 from src.config.settings import VALID_LOAD_MODES, settings
 from src.load.serializer import (
-    INT_SERIALIZE_COLUMNS,
     attach_missing_raw_payload,
     serialize_dataframe_chunk,
-    serialize_records_chunk,
 )
 from src.load.sql_ops import (
     batch_already_loaded_in_cur,

@@ -26,9 +26,6 @@ CHECKPOINT_COLUMNS = (
 
 
 def normalize_task_spec(spec):
-    if len(spec) == 2:
-        table_name, source_endpoint = spec
-        return table_name, table_name, None, source_endpoint
     if len(spec) == 4:
         return spec
     raise ValueError(f"task spec không hợp lệ: {spec}")

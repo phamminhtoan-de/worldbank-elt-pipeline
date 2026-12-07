@@ -91,10 +91,6 @@ PARQUET_SCHEMAS = {
     ),
 }
 
-INDICATOR_COLUMNS = tuple(PARQUET_SCHEMAS["raw_worldbank_indicators"].names)
-COUNTRY_COLUMNS = tuple(PARQUET_SCHEMAS["raw_worldbank_countries"].names)
-INDICATOR_META_COLUMNS = tuple(PARQUET_SCHEMAS["raw_worldbank_indicator_metadata"].names)
-
 
 def chunked(records_iter, chunk_size):
     if chunk_size < 1:

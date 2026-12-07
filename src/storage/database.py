@@ -2,7 +2,7 @@ from contextlib import contextmanager
 import psycopg
 from psycopg import sql
 
-from src.config.settings import settings
+from src.config.settings import DEFAULT_BACKFILL_EXCLUDE_META_COLUMNS, settings
 
 TABLE_DDL_COLUMNS = {
     "raw_worldbank_indicators": (
@@ -158,9 +158,6 @@ def ensure_raw_table(cur, schema, table_name):
         )
 
 
-BACKFILL_EXCLUDED_META_COLUMNS = tuple(col for col, _ in INGESTION_META_DDL_COLUMNS)
-
-
 def backfill_missing_raw_payloads(
     conn,
     schema,
@@ -180,7 +177,7 @@ def backfill_missing_raw_payloads(
     excluded_cols = (
         list(exclude_meta_columns)
         if exclude_meta_columns is not None
-        else list(BACKFILL_EXCLUDED_META_COLUMNS)
+        else list(DEFAULT_BACKFILL_EXCLUDE_META_COLUMNS)
     )
     where_clause = sql.SQL(" WHERE tbl.raw_payload IS NULL") if only_null else sql.SQL("")
 

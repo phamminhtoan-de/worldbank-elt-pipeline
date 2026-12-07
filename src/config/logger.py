@@ -1,12 +1,8 @@
 from contextlib import contextmanager
 import logging
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
 import sys
 import time
-
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.config.settings import settings
 
