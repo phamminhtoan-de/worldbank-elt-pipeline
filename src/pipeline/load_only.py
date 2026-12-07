@@ -1,11 +1,9 @@
 from datetime import datetime, timezone
-from pathlib import Path
 from psycopg import sql
 
 from src.config.logger import get_logger, log_step
-from src.config.settings import VALID_LOAD_MODES, settings
-from src.extract.parser import parse_date_range
 from src.pipeline.load_stage import run_load_stage
+from src.pipeline.options import resolve_pipeline_options
 from src.reliability.checkpoints import record_load_failure
 from src.reliability.recovery import (
     build_failure_summary,
@@ -40,25 +38,25 @@ def run_load_only(
     indicators=None,
     cfg=None,
 ):
-    active_settings = cfg or settings
-    base_data_dir = Path(data_dir) if data_dir is not None else active_settings.raw_data_dir
-    effective_mode = (load_mode or active_settings.elt_load_mode).lower()
-    if effective_mode not in VALID_LOAD_MODES:
-        raise ValueError(
-            f"load_mode không hợp lệ: '{effective_mode}'. Chỉ chấp nhận {sorted(VALID_LOAD_MODES)}."
-        )
-
-    target_schema = schema or active_settings.tgt_db_schema
-    effective_state_schema = state_schema or active_settings.state_db_schema
-    effective_chunk_size = chunk_size if chunk_size is not None else active_settings.elt_chunk_size
-    effective_fresh = active_settings.elt_fresh if fresh is None else fresh
-    effective_auto_resume = (
-        (False if effective_fresh else active_settings.elt_auto_resume)
-        if auto_resume is None
-        else auto_resume
+    opts = resolve_pipeline_options(
+        data_dir=data_dir,
+        load_mode=load_mode,
+        schema=schema,
+        state_schema=state_schema,
+        chunk_size=chunk_size,
+        auto_resume=auto_resume,
+        fresh=fresh,
+        run_id=run_id,
+        cfg=cfg,
     )
-    effective_run_id = run_id if run_id is not None else active_settings.elt_run_id
-    _, config_end_year = parse_date_range(active_settings.world_bank_date_range)
+    active_settings = opts.active_settings
+    base_data_dir = opts.base_data_dir
+    effective_mode = opts.effective_mode
+    target_schema = opts.target_schema
+    effective_state_schema = opts.effective_state_schema
+    effective_chunk_size = opts.effective_chunk_size
+    effective_auto_resume = opts.effective_auto_resume
+    effective_run_id = opts.effective_run_id
     indicator_filter = set(indicators) if indicators is not None else None
 
     parquet_paths = {}
@@ -194,7 +192,6 @@ def run_load_only(
                 effective_state_schema=effective_state_schema,
                 effective_mode=effective_mode,
                 effective_chunk_size=effective_chunk_size,
-                config_end_year=config_end_year,
                 current_api_updated="",
                 ingestion_run_id=ingestion_run_id,
                 active_settings=active_settings,

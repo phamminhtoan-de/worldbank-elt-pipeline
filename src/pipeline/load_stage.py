@@ -16,6 +16,27 @@ from src.storage.database import (
 logger = get_logger("elt.pipeline")
 
 
+def _call_with_db_reconnect(db_stack, conn, *, max_retries, action_fn, reconnect_label):
+    for attempt in range(1, max_retries + 1):
+        try:
+            if is_conn_unusable(conn):
+                conn = reset_db_conn(db_stack, open_conn_fn=open_db_connection)
+            return action_fn(conn, attempt), conn
+        except Exception as err:
+            if not is_transient_db_error(err) or attempt == max_retries:
+                raise
+            logger.warning(
+                "[DB RECONNECT %d/%d] Mất kết nối khi %s (%s), thử kết nối lại...",
+                attempt,
+                max_retries,
+                reconnect_label,
+                err,
+            )
+            db_stack.close()
+            conn = None
+            time.sleep(2 ** (attempt - 1))
+
+
 def run_load_stage(
     effective_task_specs,
     checkpoints,
@@ -26,7 +47,6 @@ def run_load_stage(
     effective_state_schema,
     effective_mode,
     effective_chunk_size,
-    config_end_year,
     current_api_updated,
     ingestion_run_id,
     active_settings,
@@ -44,29 +64,20 @@ def run_load_stage(
     )
     with log_step(logger, "Giai đoạn 2/2: Load streaming từ Parquet -> PostgreSQL Bronze (Atomic)"):
         with ExitStack() as db_stack:
-            conn = None
-            for attempt in range(1, max_db_retries + 1):
-                try:
-                    if is_conn_unusable(conn):
-                        conn = reset_db_conn(db_stack, open_conn_fn=open_db_connection)
-                    with conn.transaction():
-                        with conn.cursor() as cur:
-                            ensure_schema(cur, target_schema)
-                            for table_name in tables_to_ensure:
-                                ensure_raw_table(cur, target_schema, table_name)
-                    break
-                except Exception as err:
-                    if not is_transient_db_error(err) or attempt == max_db_retries:
-                        raise
-                    logger.warning(
-                        "[DB RECONNECT %d/%d] Mất kết nối khi khởi tạo bảng Bronze: %s",
-                        attempt,
-                        max_db_retries,
-                        err,
-                    )
-                    db_stack.close()
-                    conn = None
-                    time.sleep(2 ** (attempt - 1))
+            def _ensure_tables(active_conn, _attempt):
+                with active_conn.transaction():
+                    with active_conn.cursor() as cur:
+                        ensure_schema(cur, target_schema)
+                        for table_name in tables_to_ensure:
+                            ensure_raw_table(cur, target_schema, table_name)
+
+            _, conn = _call_with_db_reconnect(
+                db_stack,
+                None,
+                max_retries=max_db_retries,
+                action_fn=_ensure_tables,
+                reconnect_label="khởi tạo bảng Bronze",
+            )
 
             for task_key, table_name, indicator_code, _ in effective_task_specs:
                 cp = checkpoints[task_key]
@@ -86,61 +97,48 @@ def run_load_stage(
                 parquet_path = parquet_paths[task_key]
                 task_mode = task_overrides.get(task_key, {}).get("load_mode", effective_mode)
 
-                rows_loaded = None
-                for attempt in range(1, max_db_retries + 1):
-                    try:
-                        if is_conn_unusable(conn):
-                            conn = reset_db_conn(db_stack, open_conn_fn=open_db_connection)
-                        with log_step(
-                            logger,
-                            f"Load atomic {parquet_path.name} -> {target_schema}.{table_name}",
-                        ):
-                            rows_loaded = load_parquet_to_postgres(
-                                conn,
-                                parquet_path,
-                                batch_id=cp["batch_id"],
-                                schema=target_schema,
-                                load_mode=task_mode,
-                                table_name=table_name,
-                                chunk_size=effective_chunk_size,
-                                state_schema=effective_state_schema,
-                                ingestion_run_id=ingestion_run_id,
-                                task_key=task_key,
-                                indicator_code=indicator_code,
-                                api_last_updated=current_api_updated,
-                                auto_populate_raw_payload=active_settings.backfill_parquet_auto_populate_raw_payload,
-                                skip_duplicate_batch=active_settings.elt_skip_duplicate_batch,
-                                ensure_table=False,
-                                suppress_transient_failure_log=(attempt < max_db_retries),
-                            )
-                        break
-                    except Exception as err:
-                        if is_transient_db_error(err) and attempt < max_db_retries:
-                            logger.warning(
-                                "[DB RECONNECT %d/%d] Mất kết nối khi load %s (%s), thử kết nối lại...",
-                                attempt,
-                                max_db_retries,
-                                task_key,
-                                err,
-                            )
-                            db_stack.close()
-                            conn = None
-                            time.sleep(2 ** (attempt - 1))
-                            continue
-
-                        if table_name != "raw_worldbank_indicators" or is_transient_db_error(err):
-                            raise
-                        cp["load_status"] = "FAILED"
-                        load_failures.append((task_key, str(err)))
-                        logger.error(
-                            "[ISOLATE LOAD] Giữ lại Parquet của %s và chạy tiếp các chỉ số khác: %s",
-                            task_key,
-                            err,
+                def _load_one(active_conn, attempt):
+                    with log_step(
+                        logger,
+                        f"Load atomic {parquet_path.name} -> {target_schema}.{table_name}",
+                    ):
+                        return load_parquet_to_postgres(
+                            active_conn,
+                            parquet_path,
+                            batch_id=cp["batch_id"],
+                            schema=target_schema,
+                            load_mode=task_mode,
+                            table_name=table_name,
+                            chunk_size=effective_chunk_size,
+                            state_schema=effective_state_schema,
+                            ingestion_run_id=ingestion_run_id,
+                            task_key=task_key,
+                            indicator_code=indicator_code,
+                            api_last_updated=current_api_updated,
+                            auto_populate_raw_payload=active_settings.backfill_parquet_auto_populate_raw_payload,
+                            skip_duplicate_batch=active_settings.elt_skip_duplicate_batch,
+                            ensure_table=False,
+                            suppress_transient_failure_log=(attempt < max_db_retries),
                         )
-                        rows_loaded = None
-                        break
 
-                if rows_loaded is None:
+                try:
+                    rows_loaded, conn = _call_with_db_reconnect(
+                        db_stack,
+                        conn,
+                        max_retries=max_db_retries,
+                        action_fn=_load_one,
+                        reconnect_label=f"load {task_key}",
+                    )
+                except Exception as err:
+                    if table_name != "raw_worldbank_indicators" or is_transient_db_error(err):
+                        raise
+                    cp["load_status"] = "FAILED"
+                    load_failures.append((task_key, str(err)))
+                    logger.error(
+                        "[ISOLATE LOAD] Giữ lại Parquet của %s và chạy tiếp các chỉ số khác: %s",
+                        task_key,
+                        err,
+                    )
                     continue
 
                 cp["load_status"] = "LOADED"
