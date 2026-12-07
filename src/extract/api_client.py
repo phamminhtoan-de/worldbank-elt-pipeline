@@ -39,6 +39,7 @@ def resolve_retry_wait(attempt, response=None):
 
 def fetch_json_page(session, url, params):
     max_retries = max(1, settings.world_bank_max_retries)
+    page = params.get("page")
     headers = (
         {"Authorization": f"Bearer {settings.world_bank_api_key}"}
         if settings.world_bank_api_key
@@ -54,41 +55,32 @@ def fetch_json_page(session, url, params):
             payload = response.json()
             error_id, error_detail = extract_api_error(payload)
             if error_id is not None:
-                if error_id in RETRYABLE_API_ERROR_IDS:
-                    if attempt == max_retries:
-                        raise RuntimeError(
-                            f"Lỗi API World Bank tạm thời (id={error_id}) tại {url} (page={params.get('page')}) sau {max_retries} lần thử: {error_detail}"
-                        )
-                    wait_time = resolve_retry_wait(attempt)
-                    logger.warning(
-                        "[Thử lại %d/%d] API World Bank trả lỗi tạm thời (id=%s) tại %s (page=%s): %s, chờ %.1fs...",
-                        attempt,
-                        max_retries,
-                        error_id,
-                        url,
-                        params.get("page"),
-                        error_detail,
-                        wait_time,
+                if error_id not in RETRYABLE_API_ERROR_IDS:
+                    raise RuntimeError(
+                        f"Lỗi API World Bank (id={error_id}) tại {url} (page={page}): {error_detail}"
                     )
-                    time.sleep(wait_time)
-                    continue
-                raise RuntimeError(
-                    f"Lỗi API World Bank (id={error_id}) tại {url} (page={params.get('page')}): {error_detail}"
-                )
-            if not isinstance(payload, list) or len(payload) < 2:
-                raise ValueError(
-                    f"Payload JSON không hợp lệ từ {url} (page={params.get('page')}): {payload!r}"
-                )
-            meta = payload[0] if isinstance(payload[0], dict) else {}
-            rows = payload[1] if isinstance(payload[1], list) else []
-            return meta, rows
+                if attempt == max_retries:
+                    raise RuntimeError(
+                        f"Lỗi API World Bank tạm thời (id={error_id}) tại {url} (page={page}) sau {max_retries} lần thử: {error_detail}"
+                    )
+                wait_time = resolve_retry_wait(attempt)
+                retry_reason = f"API World Bank trả lỗi tạm thời (id={error_id}): {error_detail}"
+            else:
+                if not isinstance(payload, list) or len(payload) < 2:
+                    raise ValueError(
+                        f"Payload JSON không hợp lệ từ {url} (page={page}): {payload!r}"
+                    )
+                meta = payload[0] if isinstance(payload[0], dict) else {}
+                rows = payload[1] if isinstance(payload[1], list) else []
+                return meta, rows
         except requests.HTTPError as err:
             status = err.response.status_code if err.response is not None else None
             if status not in RETRYABLE_STATUS_CODES or attempt == max_retries:
                 raise RuntimeError(
-                    f"Lỗi HTTP {status} khi gọi API {url} (page={params.get('page')}): {err}"
+                    f"Lỗi HTTP {status} khi gọi API {url} (page={page}): {err}"
                 ) from err
             wait_time = resolve_retry_wait(attempt, err.response)
+            retry_reason = f"HTTP {status}"
         except (
             requests.Timeout,
             requests.ConnectionError,
@@ -97,26 +89,28 @@ def fetch_json_page(session, url, params):
         ) as err:
             if attempt == max_retries:
                 raise RuntimeError(
-                    f"Lỗi khi gọi API {url} (page={params.get('page')}) sau {max_retries} lần thử: {err}"
+                    f"Lỗi khi gọi API {url} (page={page}) sau {max_retries} lần thử: {err}"
                 ) from err
             wait_time = resolve_retry_wait(attempt)
+            retry_reason = str(err)
         except requests.RequestException as err:
             raise RuntimeError(
-                f"Lỗi request không thể retry khi gọi API {url} (page={params.get('page')}): {err}"
+                f"Lỗi request không thể retry khi gọi API {url} (page={page}): {err}"
             ) from err
 
         logger.warning(
-            "[Thử lại %d/%d] Lỗi khi gọi %s (page=%s), chờ %.1fs...",
+            "[Thử lại %d/%d] Lỗi khi gọi %s (page=%s) (%s), chờ %.1fs...",
             attempt,
             max_retries,
             url,
-            params.get("page"),
+            page,
+            retry_reason,
             wait_time,
         )
         time.sleep(wait_time)
 
     raise RuntimeError(
-        f"Không thể lấy dữ liệu từ API {url} (page={params.get('page')}) sau {max_retries} lần thử."
+        f"Không thể lấy dữ liệu từ API {url} (page={page}) sau {max_retries} lần thử."
     )
 
 

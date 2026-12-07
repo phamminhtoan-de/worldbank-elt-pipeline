@@ -30,17 +30,12 @@ def discover_indicators_and_last_updated(
             resolved_indicators = tuple(indicators)
         else:
             with log_step(logger, f"Lấy danh sách chỉ số từ World Bank (source={source_id})"):
-                try:
-                    resolved_indicators = fetch_source_indicators(
-                        session,
-                        source_id=source_id,
-                        max_indicators=max_indicators,
-                        metadata_cache=metadata_cache,
-                    )
-                except TypeError:
-                    resolved_indicators = fetch_source_indicators(
-                        session, source_id=source_id, max_indicators=max_indicators
-                    )
+                resolved_indicators = fetch_source_indicators(
+                    session,
+                    source_id=source_id,
+                    max_indicators=max_indicators,
+                    metadata_cache=metadata_cache,
+                )
 
         try:
             current_api_updated = fetch_source_last_updated(session, source_id=source_id)
