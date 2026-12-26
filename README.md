@@ -1,6 +1,17 @@
 # Pipeline ELT & Kho Dữ Liệu World Bank (Global Development DWH)
 
-## 1. Tổng quan
+> Kho dữ liệu phát triển và kinh tế vĩ mô toàn cầu xây từ World Bank Open Data API v2 theo kiến trúc Medallion ELT, phục vụ phân tích đa chiều theo quốc gia, khu vực và nhóm thu nhập.
+
+[![Python](https://img.shields.io/badge/Python-3.12+-3776AB.svg?style=flat&logo=python&logoColor=white)](https://www.python.org/)
+[![Airflow](https://img.shields.io/badge/Apache_Airflow-3.4.0-017CEE.svg?style=flat&logo=apacheairflow&logoColor=white)](https://airflow.apache.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1.svg?style=flat&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![dbt Core](https://img.shields.io/badge/dbt_Core-1.12.7-FF694B.svg?style=flat&logo=dbt&logoColor=white)](https://www.getdbt.com/)
+[![Parquet](https://img.shields.io/badge/Apache_Arrow-Parquet-3178C6.svg?style=flat&logo=apache&logoColor=white)](https://arrow.apache.org/)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED.svg?style=flat&logo=docker&logoColor=white)](https://www.docker.com/)
+
+---
+
+## 1. Tổng quan (Overview)
 
 **World Bank Global Development ELT** là hệ thống Data Engineering đầu-cuối (end-to-end) tự động thu thập các chỉ số kinh tế vĩ mô và phát triển toàn cầu từ **World Bank Open Data API (v2)** vào kho dữ liệu **PostgreSQL**, biến đổi dữ liệu bằng **dbt** theo kiến trúc **Medallion (Bronze → Silver → Gold + Error Quarantine)** và điều phối toàn bộ luồng chạy bằng **Apache Airflow 3.4.0** trên Docker.
 
@@ -12,10 +23,7 @@
 ### Tại sao dự án này cần thiết?
 Hệ thống xây dựng một nền tảng Data Warehouse bền vững, có tính idempotent (chạy lại không trùng lặp) và giám sát được từng bước, giúp chuyên viên BI và Data Analyst truy vấn ngay các bảng Star Schema và Analytical Marts đã làm sạch mà không lo cộng trùng hay phải xử lý lại JSON thô.
 
----
-
-## 2. Mục tiêu
-
+### Mục tiêu
 - Xây dựng pipeline **ELT tự động**, chịu lỗi tốt với cơ chế checkpoint, tự động chạy tiếp (`auto-resume`) và quét dữ liệu tăng dần theo cửa sổ lùi (`incremental lookback`).
 - Trích xuất dữ liệu quốc gia, metadata chỉ số và hơn 500 chuỗi thời gian chỉ số từ World Bank REST API v2 ra các file **Parquet** có kiểm tra toàn vẹn.
 - Nạp dữ liệu thô vào PostgreSQL (`bronze`) theo transaction nguyên tử bằng PostgreSQL `COPY`, chống nạp trùng theo `batch_id` và giữ nguyên bản gốc dưới dạng `raw_payload` (`JSONB`).
@@ -25,7 +33,7 @@ Hệ thống xây dựng một nền tảng Data Warehouse bền vững, có tí
 
 ---
 
-## 3. Kiến trúc hệ thống
+## 2. Kiến trúc hệ thống (Architecture)
 
 Pipeline được thiết kế theo **kiến trúc Medallion ELT** và điều phối tập trung bằng Apache Airflow 3.4.0:
 
@@ -64,10 +72,10 @@ flowchart LR
 
 ---
 
-## 4. Công nghệ sử dụng
+## 3. Công nghệ sử dụng (Tech Stack)
 
-| Công nghệ | Phiên bản / Thư viện | Mục đích sử dụng |
-|---|---|---|
+| Thành phần | Công nghệ / Phiên bản | Vai trò |
+|------------|-----------------------|---------|
 | **Python** | 3.12+ | Trích xuất API dạng streaming, đọc/ghi Parquet, nạp PostgreSQL `COPY`, quản lý checkpoint và khôi phục lỗi |
 | **PostgreSQL** | 18 (DWH) / 16 (Airflow DB) | Kho dữ liệu đích (`WorldBank_DWH`) và cơ sở dữ liệu metadata cho Airflow |
 | **dbt Core** | `dbt-core 1.12.7`, `dbt-postgres 1.11.0`, `dbt-utils 1.4.1` | Biến đổi SQL tầng Silver/Gold/Error, nạp tăng dần (`merge`), 100 bài kiểm thử DQ và tạo Data Catalog |
@@ -79,7 +87,7 @@ flowchart LR
 
 ---
 
-## 5. Nguồn dữ liệu
+## 4. Nguồn dữ liệu (Data Sources)
 
 Toàn bộ dữ liệu được lấy từ **World Bank Open Data API v2** (Mã nguồn `source_id = 2` — *World Development Indicators*):
 
@@ -93,10 +101,10 @@ Mỗi bảng ở tầng Bronze đều lưu giữ bản ghi JSON gốc trong cộ
 
 ---
 
-## 6. Cấu trúc dự án
+## 5. Cấu trúc dự án (Project Structure)
 
 ```text
-etl_world_bank/
+worldbank-elt-pipeline/
 │
 ├── airflow/
 │   ├── dags/
@@ -162,24 +170,24 @@ etl_world_bank/
 
 ---
 
-## 7. Luồng xử lý dữ liệu (Data Pipeline)
+## 6. Luồng xử lý dữ liệu (Data Pipeline & Workflow)
 
 Dự án áp dụng mô hình **ELT** (**Extract → Load Bronze → Transform trực tiếp trong PostgreSQL bằng dbt**) và điều phối bằng Apache Airflow 3.4.0.
 
-### 7.1 Trích xuất (Extract)
+### 6.1. Trích xuất (Extract)
 - Tự động khám phá danh sách chỉ số từ World Bank Source `2` (giới hạn qua `--max-indicators`, mặc định `500`) và kiểm tra mốc cập nhật `lastupdated` của API.
 - Lập kế hoạch **nạp tăng dần (incremental)** dựa trên watermark trong `elt_metadata` và cửa sổ lùi `lookback_years: 3` để bỏ qua các chỉ số chưa đổi và chỉ lấy phần năm mới/cập nhật.
 - Đọc dữ liệu phân trang dạng streaming theo từng lô (`chunk_size: 5000`), ghi vào file tạm `.parquet.tmp`, kiểm tra toàn vẹn (số dòng, schema, `batch_id`) rồi mới đổi tên nguyên tử sang `data/*.parquet`.
 - Lưu checkpoint từng chỉ số vào `elt_metadata.ingestion_checkpoints`, hỗ trợ tự chạy tiếp (`auto-resume`) khi bị gián đoạn và tự động **ánh xạ đường dẫn chéo Windows ↔ Linux** khi chạy giữa máy host và Docker container.
 
-### 7.2 Biến đổi (Transform)
+### 6.2. Biến đổi (Transform)
 - Chạy trực tiếp trên PostgreSQL bằng **dbt Core** qua **17 model SQL**:
   - **Tầng Silver (`silver`):** Khử trùng lặp từ Bronze theo khóa nghiệp vụ mới nhất (`ingested_at DESC, extracted_at DESC`), ép kiểu tọa độ và năm hợp lệ (`1960–2100`), tự động khôi phục các bản ghi thiếu `country_iso3` thông qua bảng ánh xạ `country_iso2` (`XD/XM/XN/XT/XY` → `HIC/LIC/LMC/UMC/INX`), tách nhiều chủ đề của chỉ số (`int_indicator_topics`) và tính độ phủ dữ liệu (`int_indicator_completeness`).
   - **Tầng Gold Core (`gold`):** Xây dựng mô hình **Kimball Star Schema** (`dim_country`, `dim_indicator`, `dim_year`, `dim_topic`, `bridge_indicator_topic` và bảng `fact_indicator_values` chạy incremental).
   - **Tầng Gold Analytics (`gold`):** Tổng hợp **5 bảng Analytical Marts** phục vụ BI, nổi bật là bảng tăng trưởng YoY/5 năm/10 năm `mart_indicator_growth` dùng chiến lược incremental `merge` theo lát cắt bị ảnh hưởng, bảng chỉ số vĩ mô dạng ngang `mart_country_macro_wide`, bảng tổng hợp khu vực/thu nhập và các bảng đánh giá độ phủ dữ liệu.
   - **Tầng Error (`error`):** Tổng hợp mọi bản ghi lỗi từ Bronze, Silver, Gold và kết quả lỗi từ `dbt test` vào bảng `error.dq_error_logs`.
 
-### 7.3 Nạp dữ liệu (Load) & Điều phối
+### 6.3. Nạp dữ liệu (Load) & Điều phối
 - Stream trực tiếp từng file Parquet hợp lệ vào bảng `bronze` qua PostgreSQL `COPY` trong transaction nguyên tử.
 - Hỗ trợ 3 chế độ nạp (`append`, `upsert`, `replace`), tự bỏ qua batch đã tồn tại (`skip_duplicate_batch: true`) và tự động kết nối lại DB khi gặp lỗi mạng tạm thời (`db_max_retries: 3`).
 - Hỗ trợ chế độ **`--load-only`** (`parquet_to_bronze` trên Airflow) để nạp lại toàn bộ file Parquet có sẵn trên đĩa mà không cần gọi lại API.
@@ -187,7 +195,7 @@ Dự án áp dụng mô hình **ELT** (**Extract → Load Bronze → Transform t
 
 ---
 
-## 8. Mô hình hóa dữ liệu (Data Modeling)
+## 7. Mô hình hóa dữ liệu (Data Modeling)
 
 Kho dữ liệu PostgreSQL (`WorldBank_DWH`) được chia thành **5 schema** rõ ràng:
 
@@ -258,7 +266,7 @@ erDiagram
 
 ---
 
-## 9. Chất lượng dữ liệu (Data Quality)
+## 8. Chất lượng dữ liệu & Kiểm thử (Data Quality & Testing)
 
 Chất lượng dữ liệu được kiểm soát xuyên suốt từ lúc ghi file đến khi hoàn tất tầng phân tích:
 
@@ -271,15 +279,29 @@ Chất lượng dữ liệu được kiểm soát xuyên suốt từ lúc ghi fi
     - `assert_no_orphan_topics_for_indicators.sql`: đảm bảo 100% chỉ số trong `dim_indicator` đều có liên kết trong `bridge_indicator_topic`.
 - **Bảng nhật ký lỗi tập trung (`error.dq_error_logs`):** Gom toàn bộ lỗi schema ở Bronze, lỗi khóa mồ côi ở Silver, cảnh báo bất thường nghiệp vụ ở Gold (GDP/dân số âm, tỉ lệ thất nghiệp ngoài `[0, 100]`) và bản ghi `TEST_ALERT` được macro `on-run-end` `log_dbt_test_errors` tự động ghi nhận.
 
+Chạy toàn bộ kiểm thử chất lượng dữ liệu bằng dbt:
+
+```bash
+dbt test --project-dir dbt_transform --profiles-dir dbt_transform --log-path logs
+```
+
 ---
 
-## 10. Cài đặt
+## 9. Cài đặt & Cấu hình (Installation & Configuration)
+
+### Yêu cầu môi trường
+
+- **Python** 3.12+ (nếu chạy CLI trực tiếp trên máy)
+- **PostgreSQL** 18 cho kho dữ liệu đích `WorldBank_DWH` (Airflow DB dùng PostgreSQL 16 trong Docker Compose)
+- **Docker** và **Docker Compose** (khuyến nghị để chạy Airflow 3.4.0)
+
+### Cài đặt
 
 1. **Clone mã nguồn:**
 
 ```bash
-git clone <repository-url>
-cd etl_world_bank
+git clone https://github.com/phamminhtoan-de/worldbank-elt-pipeline.git
+cd worldbank-elt-pipeline
 ```
 
 2. **Tạo môi trường ảo Python và cài đặt thư viện (nếu chạy CLI trực tiếp trên máy):**
@@ -301,7 +323,9 @@ pip install "dbt-core==1.12.7" "dbt-postgres==1.11.0"
 dbt deps --project-dir dbt_transform --profiles-dir dbt_transform
 ```
 
-4. **Cấu hình biến môi trường:**
+### Cấu hình biến môi trường
+
+Sao chép file mẫu `.env.example` thành `.env`:
 
 ```bash
 cp .env.example .env
@@ -311,11 +335,11 @@ cp .env.example .env
 
 ---
 
-## 11. Hướng dẫn chạy
+## 10. Hướng dẫn chạy & Giám sát (Execution & Monitoring)
 
-### Cách A — Chạy điều phối qua Docker & Apache Airflow 3.4.0 (Khuyến nghị)
+### Cách 1: Chạy qua Apache Airflow + Docker Compose (Khuyến nghị)
 
-Build và khởi chạy toàn bộ stack Airflow 3:
+Build và khởi chạy toàn bộ stack Airflow 3.4.0:
 
 ```bash
 docker compose up -d --build
@@ -331,7 +355,7 @@ Truy cập giao diện Airflow Web UI tại **http://localhost:8080** (tài kho�
 
 Các tham số cấu hình thêm trên giao diện Trigger: `data_dir` (mặc định `data`), `fresh` (`false`), `max_indicators` (`500`) và `dbt_full_refresh` (`false`).
 
-### Cách B — Chạy trực tiếp qua dòng lệnh (CLI Local)
+### Cách 2: Chạy trực tiếp qua CLI cục bộ
 
 **1. Nạp dữ liệu tầng Bronze (Python):**
 
@@ -355,9 +379,18 @@ dbt docs generate --project-dir dbt_transform --profiles-dir dbt_transform --log
 dbt docs serve --project-dir dbt_transform --profiles-dir dbt_transform
 ```
 
+### Giám sát & Nhật ký (Monitoring & Logging)
+
+- **Airflow Web UI (`http://localhost:8080`):** Theo dõi trực quan toàn bộ **25 task** (thời gian chạy, log chi tiết và khả năng Clear/Retry độc lập từng bảng trong 17 bảng dbt qua 4 `TaskGroup`).
+- **Nhật ký kiểm soát lỗi (`error.dq_error_logs`):** Truy vấn tập trung toàn bộ các dòng lỗi đã khôi phục (`RECOVERED_IN_SILVER`), cách ly (`QUARANTINED`), gắn cờ nghiệp vụ hoặc cảnh báo từ `dbt test` (`TEST_ALERT`), kèm dữ liệu gốc dạng `JSONB` và mã `dbt_invocation_id`.
+- **Tài liệu tương tác (`dbt Docs`):** Xem mô tả từng bảng/cột (tích hợp `dbt_transform/models/docs.md`), SQL đã biên dịch và sơ đồ Lineage Graph qua `dbt docs serve`.
+- **Hệ thống log tập trung:** Toàn bộ nhật ký chạy Python và dbt được lưu gọn tại `logs/pipeline.log` và `logs/dbt.log`.
+
 ---
 
-## 12. Kết quả đầu ra (Output)
+## 11. Kết quả & Hướng phát triển (Results & Future Improvements)
+
+### Kết quả đầu ra
 
 Sau khi pipeline chạy hoàn tất, hệ thống cung cấp các đầu ra chính sau:
 
@@ -372,3 +405,24 @@ Sau khi pipeline chạy hoàn tất, hệ thống cung cấp các đầu ra chí
 - **Biểu đồ vận hành Airflow 3.4.0:** Theo dõi trực quan toàn bộ **25 task** (thời gian chạy, log chi tiết và khả năng Clear/Retry độc lập từng bảng trong 17 bảng dbt) tại `http://localhost:8080`.
 - **Trang tài liệu dữ liệu tương tác (`dbt Docs`):** Mô tả đầy đủ từng bảng/cột (tích hợp `docs.md`), câu lệnh SQL đã biên dịch và sơ đồ dòng chảy dữ liệu (Lineage Graph) qua `dbt docs serve`.
 - **Hệ thống log tập trung:** Toàn bộ nhật ký chạy Python và dbt được lưu gọn tại `logs/pipeline.log` và `logs/dbt.log`.
+
+### Hướng phát triển tiếp theo
+
+- **Lưu trữ Raw Parquet trên Object Storage (MinIO / S3):** Chuyển vùng staging từ thư mục cục bộ `data/` sang S3-compatible storage để tách biệt hoàn toàn lớp dữ liệu thô và dễ mở rộng đa node.
+- **Bổ sung CI tự động trên GitHub Actions:** Thiết lập workflow kiểm thử Python và chạy `dbt build` / `dbt test` tự động trên PostgreSQL container cho mỗi Pull Request.
+- **Tích hợp BI Dashboard:** Kết nối trực tiếp các bảng `mart_*` tầng `gold` với Metabase / Apache Superset / Power BI phục vụ báo cáo vĩ mô trực quan.
+
+---
+
+## 12. Tài liệu tham khảo & Tác giả (References & Author)
+
+### Tài liệu tham khảo
+
+- [World Bank Indicators API v2 Documentation](https://datahelpdesk.worldbank.org/knowledgebase/articles/889392-about-the-indicators-api-documentation)
+- [Apache Airflow Documentation](https://airflow.apache.org/docs/)
+- [dbt Core Documentation](https://docs.getdbt.com/docs/introduction)
+- [PostgreSQL Documentation](https://www.postgresql.org/docs/)
+
+### Tác giả
+
+- **Tác giả:** Toan Pham (`phamminhtoan318@gmail.com`)
