@@ -172,6 +172,14 @@
               ]
             }
           }
+        ],
+        "measures": [
+          {
+            "name": "Latest GDP USD bn",
+            "expression": "VAR Y = MAX ( 'Insights'[Year] ) RETURN DIVIDE ( CALCULATE ( SUM ( 'Insights'[USD] ), 'Insights'[Year] = Y ), 1000000000 )",
+            "formatString": "#,0.0",
+            "lineageTag": "b4fc48e8-9eba-59ec-a4d1-729674e102b8"
+          }
         ]
       }
     ],
