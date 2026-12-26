@@ -2,19 +2,19 @@ version: 2
 
 models:
   - name: stg_worldbank_countries
-    description: "Bảng staging tầng Silver chuẩn hoá danh mục quốc gia (296 dòng): khử trùng lặp bằng `ROW_NUMBER()`, bỏ khoảng trắng thừa, ép kiểu tọa độ `latitude`/`longitude` sang số thực và gắn cờ `is_aggregate`."
+    description: "Silver staging table standardizing the country catalog (296 rows): deduplicates via `ROW_NUMBER()`, trims whitespace, casts `latitude`/`longitude` to numeric types, and derives `is_aggregate`."
     columns:
       - name: country_iso3
-        description: "Mã quốc gia ISO 3 ký tự đã làm sạch (khóa chính tự nhiên)."
+        description: "Cleaned ISO 3-letter country code (natural primary key)."
         data_tests:
           - unique
           - not_null
       - name: country_name
-        description: "Tên quốc gia hoặc tên nhóm tổng hợp."
+        description: "Country or aggregate entity name."
         data_tests:
           - not_null
       - name: is_aggregate
-        description: "{{ doc('doc_is_aggregate') }}"
+        description: "Flag distinguishing World Bank aggregate entities (79 entities such as World, geographic regions, and income groups; region_id = 'NA') from 217 sovereign countries (false). BI note: always filter is_aggregate = false before calling SUM() or AVG() across countries to avoid double counting."
         data_tests:
           - not_null
           - accepted_values:
@@ -23,23 +23,23 @@ models:
                 quote: false
 
   - name: stg_worldbank_indicator_metadata
-    description: "Bảng staging tầng Silver chuẩn hoá siêu dữ liệu chỉ số (500 dòng): khử trùng lặp, tách tiền tố mã chỉ số, trích đơn vị `unit_parsed` từ dấu ngoặc cuối của tên chỉ số, phân loại `value_type` và cờ `is_additive`."
+    description: "Silver staging table standardizing indicator metadata (500 rows): deduplicates records, splits indicator code prefixes, extracts `unit_parsed` from trailing parentheses in indicator names, classifies `value_type`, and sets `is_additive`."
     columns:
       - name: indicator_code
-        description: "Mã chỉ số World Bank duy nhất."
+        description: "Unique World Bank indicator code."
         data_tests:
           - unique
           - not_null
       - name: indicator_name
-        description: "Tên đầy đủ của chỉ số."
+        description: "Full indicator name."
         data_tests:
           - not_null
       - name: unit_parsed
-        description: "Đơn vị đo được trích xuất tự động từ dấu ngoặc cuối trong tên chỉ số (do cột `unit` gốc từ API bị NULL 100%)."
+        description: "Measurement unit extracted automatically from trailing parentheses in the indicator name (because the API's raw `unit` field is 100% NULL)."
       - name: value_type
-        description: "Phân loại kiểu đại lượng (`percent`, `currency_usd`, `per_capita`, `index`, `count`, `other`)."
+        description: "Metric type classification (`percent`, `currency_usd`, `per_capita`, `index`, `count`, `other`)."
       - name: is_additive
-        description: "{{ doc('doc_is_additive') }}"
+        description: "Flag indicating whether the indicator can be summed across countries: true for additive absolute metrics (e.g., current GDP NY.GDP.MKTP.CD, population SP.POP.TOTL); false for percentages (%), ratios, per-capita values, or index scores that must not be directly summed."
         data_tests:
           - not_null
           - accepted_values:
@@ -48,7 +48,7 @@ models:
                 quote: false
 
   - name: stg_worldbank_indicator_values
-    description: "Bảng staging chuỗi thời gian tầng Silver (~2,83 triệu dòng, chạy `incremental` + `merge`): tự cứu `country_iso3` từ `country_iso2` cho 5 nhóm thu nhập (`HIC/LIC/LMC/UMC/INX`), khử trùng lặp lấy bản ghi mới nhất và loại bỏ các dòng `value IS NULL` (chiếm 67,7% > ngưỡng 30%)."
+    description: "Silver time-series staging table (~2.83 million rows, `incremental` + `merge`): recovers `country_iso3` from `country_iso2` for 5 income groups (`HIC/LIC/LMC/UMC/INX`), deduplicates to the latest load, and filters out `value IS NULL` rows (67.7% > 30% threshold)."
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -58,20 +58,20 @@ models:
               - year
     columns:
       - name: indicator_code
-        description: "Mã chỉ số đã chuẩn hoá và xác thực tồn tại trong metadata."
+        description: "Standardized indicator code validated against indicator metadata."
         data_tests:
           - not_null
       - name: country_iso3
-        description: "Mã quốc gia ISO3 đã chuẩn hoá (bao gồm 5 nhóm thu nhập đã tự cứu từ `country_iso2`)."
+        description: "Standardized ISO3 country code (including the 5 income groups recovered from `country_iso2`)."
         data_tests:
           - not_null
       - name: year
-        description: "Năm quan sát hợp lệ (trong khoảng `[1960, 2100]`)."
+        description: "Valid observation year (within `[1960, 2100]`)."
         data_tests:
           - not_null
       - name: value
-        description: "Giá trị đo thực tế (luôn khác NULL)."
+        description: "Observed numeric value (always non-NULL)."
         data_tests:
           - not_null
       - name: ingested_at
-        description: "Dấu thời gian nạp gần nhất dùng làm watermark cho các bảng incremental phía sau."
+        description: "Latest load timestamp used as the watermark for downstream incremental models."

@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: mart_country_macro_wide
-    description: "Bảng Wide Mart vĩ mô theo `(country_iso3, year)` (17.460 dòng): xoay ngang 9 chỉ số kinh tế cốt lõi (GDP, tăng trưởng GDP, dân số, lạm phát, thất nghiệp, FDI, xuất/nhập khẩu) và tính dẫn xuất sẵn `gdp_per_capita_usd` cùng `trade_balance_usd` để cắm thẳng vào dashboard BI."
+    description: "Macroeconomic wide mart keyed by `(country_iso3, year)` (17,460 rows): pivots 9 core economic indicators (GDP, GDP growth, population, inflation, unemployment, FDI, exports/imports) and derives `gdp_per_capita_usd` and `trade_balance_usd` for BI dashboards."
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -11,20 +11,20 @@ models:
               - year
     columns:
       - name: country_iso3
-        description: "Mã quốc gia ISO3."
+        description: "ISO3 country code."
         data_tests:
           - not_null
       - name: year
-        description: "Năm quan sát."
+        description: "Observation year."
         data_tests:
           - not_null
       - name: gdp_per_capita_usd
-        description: "GDP bình quân đầu người (USD) tính dẫn xuất bằng `gdp_current_usd / NULLIF(population_total, 0)`."
+        description: "Derived GDP per capita (USD) computed as `gdp_current_usd / NULLIF(population_total, 0)`."
       - name: trade_balance_usd
-        description: "Cán cân thương mại hàng hoá & dịch vụ (USD) = `exports_goods_services_usd - imports_goods_services_usd`."
+        description: "Trade balance of goods and services (USD) = `exports_goods_services_usd - imports_goods_services_usd`."
 
   - name: mart_indicator_growth
-    description: "Bảng Mart phân tích tăng trưởng theo chuỗi thời gian (~2,83 triệu dòng, gắn tag `heavy`, chạy affected-slice `incremental` + `merge` theo năm đổi `Y, Y+1, Y+5, Y+10`): tính sẵn biến động năm liền kề (`yoy_*`), tốc độ tăng trưởng kép 5 năm / 10 năm (`cagr_5y`, `cagr_10y`) và thứ hạng quốc gia từng năm (`country_rank_in_year`)."
+    description: "Time-series growth analytics mart (~2.83 million rows, tagged `heavy`, affected-slice `incremental` + `merge` across changed years `Y, Y+1, Y+5, Y+10`): precomputes year-over-year changes (`yoy_*`), 5-year/10-year CAGRs (`cagr_5y`, `cagr_10y`), and annual country rankings (`country_rank_in_year`)."
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -34,32 +34,32 @@ models:
               - year
     columns:
       - name: country_iso3
-        description: "Mã quốc gia ISO3."
+        description: "ISO3 country code."
         data_tests:
           - not_null
       - name: indicator_code
-        description: "Mã chỉ số World Bank."
+        description: "World Bank indicator code."
         data_tests:
           - not_null
       - name: year
-        description: "Năm quan sát."
+        description: "Observation year."
         data_tests:
           - not_null
       - name: indicator_value
-        description: "Giá trị quan sát tại năm hiện tại."
+        description: "Observed value for the current year."
         data_tests:
           - not_null
       - name: yoy_pct_change
-        description: "Tỉ lệ tăng trưởng so với đúng năm liền trước (`year - 1`), chỉ tính khi giá trị năm trước > 0 và chỉ số không phải dạng `%`."
+        description: "Percentage change versus the exact prior year (`year - 1`), computed only when the prior value > 0 and the indicator is not a percentage."
       - name: cagr_5y
-        description: "Tốc độ tăng trưởng kép hàng năm trong 5 năm (khớp chính xác `year - 5`, yêu cầu cả 2 mốc > 0)."
+        description: "5-year compound annual growth rate (exact `year - 5` match; requires both endpoints > 0)."
       - name: cagr_10y
-        description: "Tốc độ tăng trưởng kép hàng năm trong 10 năm (khớp chính xác `year - 10`, yêu cầu cả 2 mốc > 0)."
+        description: "10-year compound annual growth rate (exact `year - 10` match; requires both endpoints > 0)."
       - name: country_rank_in_year
-        description: "Xếp hạng theo giá trị giảm dần trong cùng chỉ số & năm (chỉ xếp hạng giữa các quốc gia thật `is_aggregate = false`)."
+        description: "Descending value rank within the same indicator and year (ranks sovereign countries only, `is_aggregate = false`)."
 
   - name: mart_region_income_summary
-    description: "Bảng Mart tổng hợp theo Khu vực địa lý × Nhóm thu nhập (~329.707 dòng), chỉ tính trên các quốc gia thật (`is_aggregate = false`) để tránh cộng trùng, cung cấp trung bình, trung vị (`PERCENTILE_CONT`), min/max và tổng (chỉ điền `sum_value` khi `is_additive = true`)."
+    description: "Summary mart grouped by Region × Income Level (~329,707 rows), calculated solely over sovereign countries (`is_aggregate = false`) to avoid double counting, providing mean, median (`PERCENTILE_CONT`), min/max, and sum (`sum_value` populated only when `is_additive = true`)."
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -70,38 +70,38 @@ models:
               - year
     columns:
       - name: region_id
-        description: "Mã khu vực địa lý World Bank."
+        description: "World Bank geographic region code."
         data_tests:
           - not_null
       - name: income_level_id
-        description: "Mã nhóm thu nhập (`LIC`, `LMC`, `UMC`, `HIC`)."
+        description: "Income level code (`LIC`, `LMC`, `UMC`, `HIC`)."
         data_tests:
           - not_null
       - name: indicator_code
-        description: "Mã chỉ số World Bank."
+        description: "World Bank indicator code."
         data_tests:
           - not_null
       - name: year
-        description: "Năm quan sát."
+        description: "Observation year."
         data_tests:
           - not_null
       - name: reporting_country_count
-        description: "Số quốc gia trong nhóm có báo cáo số liệu tại năm đó."
+        description: "Number of countries in the group reporting a value in that year."
         data_tests:
           - not_null
       - name: sum_value
-        description: "Tổng giá trị toàn nhóm — chỉ điền số khi `is_additive = true`, ngược lại để `NULL`."
+        description: "Group total — populated only when `is_additive = true`, otherwise `NULL`."
 
   - name: mart_data_coverage_by_indicator
-    description: "Bảng Mart đánh giá chất lượng & độ phủ dữ liệu theo từng chỉ số (500 dòng), thống kê % NULL / % độ phủ cho cả giai đoạn `1960–2025` và `2000–2025`, gắn 2 cờ đạt ngưỡng ≤ 30% NULL và phân hạng `quality_tier`."
+    description: "Indicator data quality and coverage mart (500 rows), reporting NULL % and coverage % for both `1960–2025` and `2000–2025`, two <= 30% NULL threshold flags, and `quality_tier`."
     columns:
       - name: indicator_code
-        description: "Mã chỉ số World Bank."
+        description: "World Bank indicator code."
         data_tests:
           - unique
           - not_null
       - name: quality_tier
-        description: "{{ doc('doc_quality_tier') }}"
+        description: "Data coverage quality tier based on NULL rate from 2000 onward: High (<= 15% NULL), Medium (> 15% to <= 30% NULL, meeting the target threshold), Low (> 30% to <= 60% NULL), Sparse (> 60% NULL)."
         data_tests:
           - not_null
           - accepted_values:
@@ -109,15 +109,15 @@ models:
                 values: ['High', 'Medium', 'Low', 'Sparse']
 
   - name: mart_data_coverage_by_country
-    description: "Bảng Mart đánh giá chất lượng & độ phủ dữ liệu theo từng quốc gia/aggregate (296 dòng, bao gồm cả 35 thực thể chưa có số liệu trong Bronze)."
+    description: "Country/aggregate data quality and coverage mart (296 rows, including all 35 entities with no Bronze observations yet)."
     columns:
       - name: country_iso3
-        description: "Mã quốc gia ISO3."
+        description: "ISO3 country code."
         data_tests:
           - unique
           - not_null
       - name: quality_tier
-        description: "{{ doc('doc_quality_tier') }}"
+        description: "Data coverage quality tier based on NULL rate from 2000 onward: High (<= 15% NULL), Medium (> 15% to <= 30% NULL, meeting the target threshold), Low (> 30% to <= 60% NULL), Sparse (> 60% NULL)."
         data_tests:
           - not_null
           - accepted_values:

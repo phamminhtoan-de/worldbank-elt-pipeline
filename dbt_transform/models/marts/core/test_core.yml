@@ -2,28 +2,28 @@ version: 2
 
 models:
   - name: dim_country
-    description: "Bảng chiều quốc gia & thực thể tổng hợp trong Kimball Star Schema (296 dòng: 217 quốc gia thật + 79 Aggregates), bổ sung cột `income_level_rank` để sắp xếp nhóm thu nhập đúng thứ tự trên BI."
+    description: "Country and aggregate entity dimension in the Kimball Star Schema (296 rows: 217 sovereign countries + 79 aggregates), including `income_level_rank` for proper income-group ordering in BI."
     columns:
       - name: country_key
-        description: "Khóa đại diện (Surrogate PK) tạo bởi `dbt_utils.generate_surrogate_key(['country_iso3'])`."
+        description: "Surrogate primary key generated via `dbt_utils.generate_surrogate_key(['country_iso3'])`."
         data_tests:
           - unique
           - not_null
       - name: country_iso3
-        description: "Mã quốc gia chuẩn ISO 3 ký tự (Natural Key)."
+        description: "Standard ISO 3-letter country code (Natural Key)."
         data_tests:
           - unique
           - not_null
       - name: income_level_id
-        description: "Mã nhóm thu nhập World Bank (`LIC`, `LMC`, `UMC`, `HIC`, hoặc `NA` cho Aggregates)."
+        description: "World Bank income level code (`LIC`, `LMC`, `UMC`, `HIC`, or `NA` for aggregates)."
         data_tests:
           - accepted_values:
               arguments:
                 values: ['LIC', 'LMC', 'UMC', 'HIC', 'NA']
       - name: income_level_rank
-        description: "Thứ tự xếp hạng nhóm thu nhập từ thấp đến cao (`1`=LIC, `2`=LMC, `3`=UMC, `4`=HIC, `NULL`=Aggregates)."
+        description: "Income-group sort order from lowest to highest (`1`=LIC, `2`=LMC, `3`=UMC, `4`=HIC, `NULL`=Aggregates)."
       - name: is_aggregate
-        description: "{{ doc('doc_is_aggregate') }}"
+        description: "Flag distinguishing World Bank aggregate entities (79 entities such as World, geographic regions, and income groups; region_id = 'NA') from 217 sovereign countries (false). BI note: always filter is_aggregate = false before calling SUM() or AVG() across countries to avoid double counting."
         data_tests:
           - not_null
           - accepted_values:
@@ -32,24 +32,24 @@ models:
                 quote: false
 
   - name: dim_indicator
-    description: "Bảng chiều chỉ số kinh tế – xã hội trong Star Schema (500 dòng), tích hợp chủ đề chính (`primary_topic`), phân loại cộng dồn (`is_additive`) và thống kê độ phủ (`null_rate_since_2000`, `is_high_coverage`)."
+    description: "Socioeconomic indicator dimension in the Star Schema (500 rows), combining `primary_topic`, additivity flag (`is_additive`), and coverage statistics (`null_rate_since_2000`, `is_high_coverage`)."
     columns:
       - name: indicator_key
-        description: "Khóa đại diện (Surrogate PK) tạo từ `indicator_code`."
+        description: "Surrogate primary key derived from `indicator_code`."
         data_tests:
           - unique
           - not_null
       - name: indicator_code
-        description: "Mã chỉ số World Bank duy nhất (Natural Key)."
+        description: "Unique World Bank indicator code (Natural Key)."
         data_tests:
           - unique
           - not_null
       - name: primary_topic
-        description: "Chủ đề chính đầu tiên của chỉ số (dùng cho lọc 1:1 đơn giản trên BI)."
+        description: "Primary topic assigned to the indicator (for simple 1:1 filtering in BI)."
       - name: is_additive
-        description: "{{ doc('doc_is_additive') }}"
+        description: "Flag indicating whether the indicator can be summed across countries: true for additive absolute metrics (e.g., current GDP NY.GDP.MKTP.CD, population SP.POP.TOTL); false for percentages (%), ratios, per-capita values, or index scores that must not be directly summed."
       - name: is_high_coverage
-        description: "Cờ `true` nếu tỉ lệ NULL giai đoạn từ năm 2000 trở đi ≤ 30% (145/500 chỉ số đạt chuẩn)."
+        description: "`true` when the NULL rate from 2000 onward is <= 30% (145/500 indicators meet this threshold)."
         data_tests:
           - not_null
           - accepted_values:
@@ -58,37 +58,37 @@ models:
                 quote: false
 
   - name: dim_year
-    description: "Bảng chiều thời gian theo năm (66 dòng: 1960–2025), sinh động bằng `generate_series` từ dữ liệu thực tế để tự mở rộng khi có năm mới."
+    description: "Annual time dimension (66 rows: 1960–2025), generated dynamically with `generate_series` from observed data so it expands automatically as new years arrive."
     columns:
       - name: year_key
-        description: "Khóa chính dạng Smart Key nguyên (ví dụ: `2025`)."
+        description: "Integer smart primary key (e.g., `2025`)."
         data_tests:
           - unique
           - not_null
       - name: year
-        description: "Năm dương lịch."
+        description: "Calendar year."
         data_tests:
           - unique
           - not_null
       - name: decade
-        description: "Thập kỷ tương ứng (ví dụ: `'2020s'`)."
+        description: "Decade label (e.g., `'2020s'`)."
 
   - name: dim_topic
-    description: "Bảng chiều danh mục chủ đề chuẩn hoá của World Bank (21 dòng, bao gồm `'Unclassified'`)."
+    description: "Standardized World Bank topic dimension (21 rows, including `'Unclassified'`)."
     columns:
       - name: topic_key
-        description: "Khóa đại diện (Surrogate PK) tạo từ `topic_name`."
+        description: "Surrogate primary key derived from `topic_name`."
         data_tests:
           - unique
           - not_null
       - name: topic_name
-        description: "Tên chủ đề chuẩn hoá không còn khoảng trắng thừa."
+        description: "Trimmed, standardized topic name."
         data_tests:
           - unique
           - not_null
 
   - name: bridge_indicator_topic
-    description: "Bảng cầu nối chuẩn Kimball (667 dòng) giải quyết quan hệ Nhiều–Nhiều (N:N) giữa `dim_indicator` và `dim_topic`, đi kèm `weighting_factor` chống đếm trùng."
+    description: "Kimball bridge table (667 rows) resolving the many-to-many (N:N) relationship between `dim_indicator` and `dim_topic`, with `weighting_factor` to prevent double counting."
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -97,7 +97,7 @@ models:
               - topic_key
     columns:
       - name: indicator_key
-        description: "Khóa ngoại trỏ về `gold.dim_indicator`."
+        description: "Foreign key referencing `gold.dim_indicator`."
         data_tests:
           - not_null
           - relationships:
@@ -105,7 +105,7 @@ models:
                 to: ref('dim_indicator')
                 field: indicator_key
       - name: topic_key
-        description: "Khóa ngoại trỏ về `gold.dim_topic`."
+        description: "Foreign key referencing `gold.dim_topic`."
         data_tests:
           - not_null
           - relationships:
@@ -113,12 +113,12 @@ models:
                 to: ref('dim_topic')
                 field: topic_key
       - name: weighting_factor
-        description: "{{ doc('doc_weighting_factor') }}"
+        description: "Equal-split Kimball bridge table weight (1.0 / number of topics per indicator) used to allocate indicator values across topics without double counting (SUM(weighting_factor) across the table always equals 500 indicators)."
         data_tests:
           - not_null
 
   - name: fact_indicator_values
-    description: "Bảng Fact trung tâm của Star Schema (~2,83 triệu dòng, chạy `incremental` + `merge` + 4 B-tree indexes). Grain: 1 dòng = 1 quan sát khác NULL của `(country_key, indicator_key, year_key)`."
+    description: "Central Star Schema fact table (~2.83 million rows, `incremental` + `merge` + 4 B-tree indexes). Grain: 1 row per non-NULL observation of `(country_key, indicator_key, year_key)`."
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -128,12 +128,12 @@ models:
               - year_key
     columns:
       - name: fact_key
-        description: "Khóa đại diện (Surrogate PK) sinh từ `(indicator_code, country_iso3, year)`."
+        description: "Surrogate primary key generated from `(indicator_code, country_iso3, year)`."
         data_tests:
           - unique
           - not_null
       - name: country_key
-        description: "Khóa ngoại trỏ về `gold.dim_country`."
+        description: "Foreign key referencing `gold.dim_country`."
         data_tests:
           - not_null
           - relationships:
@@ -141,7 +141,7 @@ models:
                 to: ref('dim_country')
                 field: country_key
       - name: indicator_key
-        description: "Khóa ngoại trỏ về `gold.dim_indicator`."
+        description: "Foreign key referencing `gold.dim_indicator`."
         data_tests:
           - not_null
           - relationships:
@@ -149,7 +149,7 @@ models:
                 to: ref('dim_indicator')
                 field: indicator_key
       - name: year_key
-        description: "Khóa ngoại trỏ về `gold.dim_year`."
+        description: "Foreign key referencing `gold.dim_year`."
         data_tests:
           - not_null
           - relationships:
@@ -157,6 +157,6 @@ models:
                 to: ref('dim_year')
                 field: year_key
       - name: indicator_value
-        description: "Giá trị đo của chỉ số (không NULL). Lưu ý: kiểm tra `dim_indicator.is_additive` và `dim_country.is_aggregate` trước khi tổng hợp."
+        description: "Observed indicator value (non-NULL). Note: check `dim_indicator.is_additive` and `dim_country.is_aggregate` before aggregating."
         data_tests:
           - not_null

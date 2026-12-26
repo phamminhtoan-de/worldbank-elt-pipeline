@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: int_indicator_topics
-    description: "Bảng trung gian tầng Silver (667 dòng) bung mảng JSONB `raw_payload->'topics'` thành quan hệ 1–N giữa chỉ số và chủ đề; 91 chỉ số không có chủ đề được gán mặc định vào `'Unclassified'`."
+    description: "Silver intermediate table (667 rows) exploding the JSONB array `raw_payload->'topics'` into a 1-to-N relationship between indicators and topics; 91 indicators without topics default to `'Unclassified'`."
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -11,22 +11,22 @@ models:
               - topic_name
     columns:
       - name: indicator_code
-        description: "Mã chỉ số World Bank."
+        description: "World Bank indicator code."
         data_tests:
           - not_null
       - name: topic_name
-        description: "Tên chủ đề đã làm sạch khoảng trắng (hoặc `'Unclassified'`)."
+        description: "Trimmed topic name (or `'Unclassified'`)."
         data_tests:
           - not_null
       - name: topic_order
-        description: "Thứ tự ưu tiên của chủ đề trong chỉ số (`1` được chọn làm `primary_topic`)."
+        description: "Priority order of the topic within the indicator (`1` is selected as `primary_topic`)."
       - name: weighting_factor
-        description: "{{ doc('doc_weighting_factor') }}"
+        description: "Equal-split Kimball bridge table weight (1.0 / number of topics per indicator) used to allocate indicator values across topics without double counting (SUM(weighting_factor) across the table always equals 500 indicators)."
         data_tests:
           - not_null
 
   - name: int_indicator_completeness
-    description: "Bảng trung gian tầng Silver (~133.000 dòng = 500 chỉ số × 266 quốc gia/aggregate) đếm sẵn tổng số ô quan sát và số ô NULL trước khi lọc NULL (cho cả giai đoạn 1960–2025 và từ năm 2000 trở đi), phục vụ tính độ phủ dữ liệu chính xác mà không cần lưu 5,86 triệu dòng NULL."
+    description: "Silver intermediate table (~133,000 rows = 500 indicators × 266 countries/aggregates) pre-aggregating total and non-NULL observation counts prior to NULL filtering (for both 1960–2025 and 2000 onward), enabling accurate coverage metrics without storing 5.86 million NULL rows."
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -35,16 +35,16 @@ models:
               - country_iso3
     columns:
       - name: indicator_code
-        description: "Mã chỉ số World Bank."
+        description: "World Bank indicator code."
         data_tests:
           - not_null
       - name: country_iso3
-        description: "Mã quốc gia ISO3 đã tự cứu và xác thực."
+        description: "Recovered and validated ISO3 country code."
         data_tests:
           - not_null
       - name: total_obs_all
-        description: "Tổng số năm có mặt trong dữ liệu đã dedup (1960–2025)."
+        description: "Total deduplicated observation years present (1960–2025)."
       - name: non_null_obs_all
-        description: "Số năm có giá trị khác NULL (1960–2025)."
+        description: "Count of non-NULL observation years (1960–2025)."
       - name: non_null_obs_since_2000
-        description: "Số năm có giá trị khác NULL giai đoạn từ năm 2000 trở đi."
+        description: "Count of non-NULL observation years from 2000 onward."
