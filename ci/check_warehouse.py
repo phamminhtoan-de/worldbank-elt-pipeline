@@ -56,6 +56,13 @@ def check(conn):
     incremental = growth(conn)
     build("--full-refresh")
     check_rows(growth(conn), incremental)
+    revision(conn, 105, "restored")
+    build()
+    check_rows(conn.execute("""
+        select prev_year_value from gold.mart_indicator_growth
+        where country_iso3 = 'VNM' and year = 2013
+    """).fetchall(), [(105,), (105,)])
+    subprocess.run(["dbt", "test", "--profiles-dir", "."], cwd="dbt_transform", check=True)
 
 
 if __name__ == "__main__":
