@@ -286,6 +286,10 @@ dbt test --project-dir dbt_transform --profiles-dir dbt_transform --log-path log
 
 ---
 
+### Regression checks
+
+Run `python -m pytest -q` for the offline planner and checkpoint tests. On pull requests, [CI](.github/workflows/ci.yml) also loads synthetic observations into an empty `worldbank_ci` database. It checks withdrawals, recovery, full-refresh parity, currency units and dbt tests.
+
 ## 9. Installation & Configuration
 
 ### Prerequisites
@@ -408,8 +412,7 @@ Once complete, the pipeline delivers:
 ### Future Improvements
 
 - **Object Storage Staging (MinIO / S3):** Move Raw Parquet staging from local `data/` directories to S3-compatible object storage to decouple storage and support multi-node execution.
-- **GitHub Actions CI:** Add automated Python tests plus `dbt build` / `dbt test` workflows against a PostgreSQL container on pull requests.
-- **BI Dashboards:** Connect Gold `mart_*` tables directly to Metabase, Apache Superset, or Power BI for macroeconomic reporting.
+    GOLD_MART --> BI["BI Dashboards / SQL Analytics"]
 
 ---
 
