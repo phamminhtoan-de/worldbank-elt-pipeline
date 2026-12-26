@@ -11,6 +11,8 @@
 
 ---
 
+**[Power BI · GDP by economy](powerbi/README.md)** — Open `powerbi/WorldBank.pbip` and refresh with synthetic demo data or connect to PostgreSQL.
+
 ## 1. Overview
 
 **World Bank Global Development ELT** is an end-to-end data engineering platform that ingests global macroeconomic and development indicators from the **World Bank Open Data API (v2)** into **PostgreSQL**, transforms data with **dbt** across a **Medallion architecture (Bronze → Silver → Gold + Error Quarantine)**, and orchestrates the full workflow with **Apache Airflow 3.4.0** on Docker.
@@ -286,6 +288,12 @@ dbt test --project-dir dbt_transform --profiles-dir dbt_transform --log-path log
 
 ---
 
+### Regression checks
+
+Run `python -m pytest -q` for the offline planner and checkpoint tests. On pull requests, [CI](.github/workflows/ci.yml) also loads synthetic observations into an empty `worldbank_ci` database. It checks withdrawals, recovery, full-refresh parity, currency units and dbt tests.
+
+Local currency units (`currency_lcu`) retain country-level time series but have no cross-country ranks, totals or distribution statistics. A newer NULL withdraws a previously published observation. The incremental hooks reconcile missing keys and recompute affected ranks and growth periods. After upgrading, run `dbt run --full-refresh` once from `dbt_transform` to repair older data beyond the incremental watermark.
+
 ## 9. Installation & Configuration
 
 ### Prerequisites
@@ -408,8 +416,7 @@ Once complete, the pipeline delivers:
 ### Future Improvements
 
 - **Object Storage Staging (MinIO / S3):** Move Raw Parquet staging from local `data/` directories to S3-compatible object storage to decouple storage and support multi-node execution.
-- **GitHub Actions CI:** Add automated Python tests plus `dbt build` / `dbt test` workflows against a PostgreSQL container on pull requests.
-- **BI Dashboards:** Connect Gold `mart_*` tables directly to Metabase, Apache Superset, or Power BI for macroeconomic reporting.
+- **Reporting:** Add inflation and employment analysis to the [Power BI report](powerbi/README.md).
 
 ---
 
