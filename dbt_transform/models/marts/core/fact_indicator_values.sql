@@ -3,6 +3,7 @@
         materialized='incremental',
         incremental_strategy='merge',
         unique_key='fact_key',
+        pre_hook="{{ prune_withdrawn_facts() }}",
         indexes=[
             {'columns': ['country_key', 'indicator_key', 'year_key'], 'unique': True},
             {'columns': ['indicator_key', 'year_key']},
@@ -24,7 +25,7 @@ with silver_values as (
         ingested_at
     from {{ ref('stg_worldbank_indicator_values') }}
     {% if is_incremental() %}
-    where ingested_at > (
+    where ingested_at >= (
         select coalesce(max(ingested_at), '1900-01-01'::timestamptz)
         from {{ this }}
     )
