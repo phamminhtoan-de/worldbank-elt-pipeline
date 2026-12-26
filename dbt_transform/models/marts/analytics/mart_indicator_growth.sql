@@ -85,7 +85,7 @@ select
             power((f.indicator_value / f10.indicator_value)::double precision, 1.0 / 10.0) - 1.0
     end as cagr_10y,
     case
-        when not c.is_aggregate then
+        when not c.is_aggregate and i.value_type <> 'currency_lcu' then
             rank() over (
                 partition by f.indicator_key, f.year_key, c.is_aggregate
                 order by f.indicator_value desc
