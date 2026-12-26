@@ -20,3 +20,12 @@ def test_revision_refreshes_metadata_and_bounds_lookback():
     )
     assert tasks == (META, GDP)
     assert overrides == {"gdp": {"date_range": "2022:2024", "load_mode": "upsert"}}
+
+
+def test_new_year_without_api_revision():
+    tasks, overrides = plan_incremental_tasks(
+        [GDP], set(), {"gdp": WATERMARK}, date_range="1960:2025",
+        current_api_updated="2025-01-01", lookback_years=3,
+    )
+    assert tasks == (GDP,)
+    assert overrides["gdp"] == {"date_range": "2021:2025", "load_mode": "append"}
