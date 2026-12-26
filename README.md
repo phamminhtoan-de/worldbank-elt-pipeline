@@ -1,6 +1,6 @@
-# Pipeline ELT & Kho Dữ Liệu World Bank (Global Development DWH)
+# World Bank Global Development ELT & Data Warehouse
 
-> Kho dữ liệu phát triển và kinh tế vĩ mô toàn cầu xây từ World Bank Open Data API v2 theo kiến trúc Medallion ELT, phục vụ phân tích đa chiều theo quốc gia, khu vực và nhóm thu nhập.
+> A global macroeconomic and development data warehouse built from the World Bank Open Data API v2 using a Medallion ELT architecture for multi-dimensional analysis by country, region, and income group.
 
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB.svg?style=flat&logo=python&logoColor=white)](https://www.python.org/)
 [![Airflow](https://img.shields.io/badge/Apache_Airflow-3.4.0-017CEE.svg?style=flat&logo=apacheairflow&logoColor=white)](https://airflow.apache.org/)
@@ -11,156 +11,155 @@
 
 ---
 
-## 1. Tổng quan (Overview)
+## 1. Overview
 
-**World Bank Global Development ELT** là hệ thống Data Engineering đầu-cuối (end-to-end) tự động thu thập các chỉ số kinh tế vĩ mô và phát triển toàn cầu từ **World Bank Open Data API (v2)** vào kho dữ liệu **PostgreSQL**, biến đổi dữ liệu bằng **dbt** theo kiến trúc **Medallion (Bronze → Silver → Gold + Error Quarantine)** và điều phối toàn bộ luồng chạy bằng **Apache Airflow 3.4.0** trên Docker.
+**World Bank Global Development ELT** is an end-to-end data engineering platform that ingests global macroeconomic and development indicators from the **World Bank Open Data API (v2)** into **PostgreSQL**, transforms data with **dbt** across a **Medallion architecture (Bronze → Silver → Gold + Error Quarantine)**, and orchestrates the full workflow with **Apache Airflow 3.4.0** on Docker.
 
-### Dự án giải quyết vấn đề gì?
-- **API phân trang dung lượng lớn dễ gián đoạn:** Các endpoint của World Bank trả về hàng nghìn trang dữ liệu theo từng cặp quốc gia – năm cho hàng trăm chỉ số, dễ gặp timeout, giới hạn tốc độ (rate limit) hoặc lỗi giữa chừng.
-- **Nhiều bẫy phân tích trong dữ liệu thô:** Dữ liệu gốc từ World Bank trộn lẫn **217 quốc gia độc lập** với **79 thực thể tổng hợp** (`World`, khu vực địa lý, nhóm thu nhập), chứa cả chỉ số cộng được và không cộng được (`%`, tỉ số, bình quân đầu người), đồng thời có nhiều bản ghi bị thiếu mã `country_iso3` (ví dụ `XD`, `XM`, `XN`, `XT`, `XY`).
-- **Thiếu khả năng khôi phục và kiểm soát chất lượng:** Các script chạy thủ công dễ nạp trùng dữ liệu khi retry và không lưu vết được nguyên nhân các bản ghi lỗi bị loại bỏ.
+### What Problem Does This Solve?
+- **Fragile high-volume paginated APIs:** World Bank endpoints return thousands of paginated country-year pages across hundreds of indicators, making runs prone to timeouts, rate limits, and mid-run failures.
+- **Analytical pitfalls in raw data:** Raw payloads mix **217 sovereign countries** with **79 aggregate entities** (`World`, geographic regions, income groups), combine additive metrics with non-additive ones (`%`, ratios, per-capita values), and omit `country_iso3` on several income-group codes (`XD`, `XM`, `XN`, `XT`, `XY`).
+- **Lack of recovery and quality observability:** Ad-hoc scripts risk loading duplicates on retry and fail to retain audit trails explaining why bad rows were dropped.
 
-### Tại sao dự án này cần thiết?
-Hệ thống xây dựng một nền tảng Data Warehouse bền vững, có tính idempotent (chạy lại không trùng lặp) và giám sát được từng bước, giúp chuyên viên BI và Data Analyst truy vấn ngay các bảng Star Schema và Analytical Marts đã làm sạch mà không lo cộng trùng hay phải xử lý lại JSON thô.
+### Why It Matters
+The platform establishes a resilient, idempotent, and fully observable Data Warehouse so BI engineers and Data Analysts can query curated Star Schema tables and Analytical Marts directly without double counting or re-parsing raw JSON.
 
-### Mục tiêu
-- Xây dựng pipeline **ELT tự động**, chịu lỗi tốt với cơ chế checkpoint, tự động chạy tiếp (`auto-resume`) và quét dữ liệu tăng dần theo cửa sổ lùi (`incremental lookback`).
-- Trích xuất dữ liệu quốc gia, metadata chỉ số và hơn 500 chuỗi thời gian chỉ số từ World Bank REST API v2 ra các file **Parquet** có kiểm tra toàn vẹn.
-- Nạp dữ liệu thô vào PostgreSQL (`bronze`) theo transaction nguyên tử bằng PostgreSQL `COPY`, chống nạp trùng theo `batch_id` và giữ nguyên bản gốc dưới dạng `raw_payload` (`JSONB`).
-- Biến đổi dữ liệu bằng **17 model dbt** từ tầng làm sạch Silver sang mô hình Star Schema và các Analytical Marts ở tầng Gold.
-- Đảm bảo **Data Quality** thông qua **100 bài kiểm thử dbt tự động** và bảng cách ly lỗi tập trung `error.dq_error_logs`.
-- Điều phối linh hoạt 3 chế độ nạp Bronze và chạy riêng lẻ toàn bộ 17 bảng dbt bằng **Apache Airflow 3.4.0** (`LocalExecutor`) trên Docker.
+### Objectives
+- Build an automated, fault-tolerant **ELT pipeline** with checkpointing, `auto-resume`, and incremental lookback windows.
+- Extract country metadata, indicator metadata, and 500+ indicator time series from World Bank REST API v2 into integrity-checked **Parquet** files.
+- Load raw data into PostgreSQL (`bronze`) atomically via `COPY`, preventing duplicate loads by `batch_id` while preserving raw payloads in `raw_payload` (`JSONB`).
+- Transform data across **17 dbt models** from Silver cleaning into Gold Star Schema and Analytical Marts.
+- Enforce **Data Quality** with **100 automated dbt tests** and a centralized error quarantine table (`error.dq_error_logs`).
+- Orchestrate 3 Bronze ingestion modes and execute all 17 dbt models individually via **Apache Airflow 3.4.0** (`LocalExecutor`) on Docker.
 
 ---
 
-## 2. Kiến trúc hệ thống (Architecture)
+## 2. Architecture
 
-Pipeline được thiết kế theo **kiến trúc Medallion ELT** và điều phối tập trung bằng Apache Airflow 3.4.0:
+The pipeline implements a **Medallion ELT architecture** orchestrated centrally by Apache Airflow 3.4.0:
 
 ```text
 World Bank API v2 ──► Extract (Python Streaming) ──► Raw Parquet Staging ──► Load (PostgreSQL COPY)
                                                                                     │
                                                                                     ▼
-BI / Phân tích & dbt Docs ◄── Gold Marts & Star Schema ◄── Tầng Silver ◄── Tầng Bronze (+ elt_metadata)
+BI / Analytics & dbt Docs ◄── Gold Marts & Star Schema ◄── Silver Layer ◄── Bronze Layer (+ elt_metadata)
                                         │
                                         ▼
-                       Cách ly lỗi (error.dq_error_logs) & 100 dbt Tests
+                       Error Quarantine (error.dq_error_logs) & 100 dbt Tests
 ```
 
 ```mermaid
 flowchart LR
-    API["World Bank API v2\n(Countries, Metadata, Indicators)"] --> EXT["Python Streaming Extract\n+ Checkpoint (elt_metadata)"]
-    EXT --> PQ["Raw Parquet nội bộ\n(data/*.parquet)"]
+    API["World Bank API v2\n(Countries, Metadata, Indicators)"] --> EXT["Python Streaming Extract\n+ Checkpoints (elt_metadata)"]
+    EXT --> PQ["Local Raw Parquet\n(data/*.parquet)"]
     PQ --> BRONZE["PostgreSQL: bronze\n(raw_worldbank_*)"]
 
-    subgraph DBT["Biến đổi bằng dbt Core (17 bảng)"]
+    subgraph DBT["dbt Core Transformations (17 tables)"]
         BRONZE --> SILVER["silver\n3 Staging + 2 Intermediate"]
         SILVER --> GOLD_CORE["gold (Star Schema)\n4 Dim + 1 Bridge + 1 Fact"]
-        GOLD_CORE --> GOLD_MART["gold (Analytics Marts)\n5 bảng Analytical Mart"]
-        BRONZE -.-> ERR["error.dq_error_logs\nCách ly lỗi & Test Alert"]
+        GOLD_CORE --> GOLD_MART["gold (Analytics Marts)\n5 Analytical Marts"]
+        BRONZE -.-> ERR["error.dq_error_logs\nQuarantine & Test Alerts"]
         SILVER -.-> ERR
         GOLD_CORE -.-> ERR
     end
 
-    GOLD_MART --> BI["BI Dashboard / Truy vấn SQL"]
+    GOLD_MART --> BI["BI Dashboards / SQL Analytics"]
     DBT --> DOCS["dbt Docs Catalog & Lineage"]
 
-    AF["Apache Airflow 3.4.0\n25 Tasks / 4 TaskGroup Medallion"] -. Điều phối .-> EXT
-    AF -. Điều phối .-> BRONZE
-    AF -. Điều phối .-> DBT
+    AF["Apache Airflow 3.4.0\n25 Tasks / 4 Medallion TaskGroups"] -. Orchestrates .-> EXT
+    AF -. Orchestrates .-> BRONZE
+    AF -. Orchestrates .-> DBT
 ```
 
 ---
 
-## 3. Công nghệ sử dụng (Tech Stack)
+## 3. Tech Stack
 
-| Thành phần | Công nghệ / Phiên bản | Vai trò |
-|------------|-----------------------|---------|
-| **Python** | 3.12+ | Trích xuất API dạng streaming, đọc/ghi Parquet, nạp PostgreSQL `COPY`, quản lý checkpoint và khôi phục lỗi |
-| **PostgreSQL** | 18 (DWH) / 16 (Airflow DB) | Kho dữ liệu đích (`WorldBank_DWH`) và cơ sở dữ liệu metadata cho Airflow |
-| **dbt Core** | `dbt-core 1.12.7`, `dbt-postgres 1.11.0`, `dbt-utils 1.4.1` | Biến đổi SQL tầng Silver/Gold/Error, nạp tăng dần (`merge`), 100 bài kiểm thử DQ và tạo Data Catalog |
-| **Apache Airflow** | `3.4.0` (`LocalExecutor`, Task SDK) | Điều phối luồng chạy, rẽ nhánh nguồn Bronze (API / Parquet / Skip), retry riêng từng bảng và theo dõi log |
-| **Apache Arrow / Pandas** | `pyarrow >= 26.0`, `pandas >= 3.0` | Lưu trữ file Raw Parquet theo cột có ép kiểu chuẩn và xử lý theo từng chunk |
-| **psycopg** | `psycopg[binary] >= 3.3` | Nạp dữ liệu tốc độ cao bằng PostgreSQL `COPY` và quản trị trạng thái trong transaction |
-| **Docker & Compose** | Stack nhiều service | Đóng gói và vận hành đồng bộ Airflow 3 (`apiserver`, `scheduler`, `dag-processor`, `triggerer`, `postgres`) |
-| **Git** | Quy trình nhánh feature | Quản lý phiên bản mã nguồn và tách commit rõ ràng theo từng hạng mục |
-
----
-
-## 4. Nguồn dữ liệu (Data Sources)
-
-Toàn bộ dữ liệu được lấy từ **World Bank Open Data API v2** (Mã nguồn `source_id = 2` — *World Development Indicators*):
-
-| Tập dữ liệu | Endpoint API | Định dạng lưu thô | Bảng Bronze đích |
-|---|---|---|---|
-| **Quốc gia & Nhóm tổng hợp** | `/v2/country` | Parquet (`raw_worldbank_countries.parquet`) | `bronze.raw_worldbank_countries` |
-| **Metadata chỉ số & Chủ đề** | `/v2/source/{id}/indicator` | Parquet (`raw_worldbank_indicator_metadata.parquet`) | `bronze.raw_worldbank_indicator_metadata` |
-| **Chuỗi thời gian giá trị chỉ số** | `/v2/country/all/indicator/{code}` | Parquet tách theo chỉ số (`raw_worldbank_indicators__<code>.parquet`) | `bronze.raw_worldbank_indicators` |
-
-Mỗi bảng ở tầng Bronze đều lưu giữ bản ghi JSON gốc trong cột `raw_payload` (`JSONB`) cùng các cột siêu dữ liệu truy vết (`extracted_at`, `batch_id`, `source_endpoint`, `ingestion_run_id`, `ingested_at`).
+| Component | Technology / Version | Role |
+|-----------|----------------------|------|
+| **Python** | 3.12+ | Streaming API extraction, Parquet I/O, PostgreSQL `COPY` loading, checkpointing, and failure recovery |
+| **PostgreSQL** | 18 (DWH) / 16 (Airflow DB) | Target Data Warehouse (`WorldBank_DWH`) and Airflow metadata database |
+| **dbt Core** | `dbt-core 1.12.7`, `dbt-postgres 1.11.0`, `dbt-utils 1.4.1` | SQL transforms for Silver/Gold/Error, incremental `merge`, 100 DQ tests, and Data Catalog generation |
+| **Apache Airflow** | `3.4.0` (`LocalExecutor`, Task SDK) | Workflow orchestration, Bronze mode branching (API / Parquet / Skip), per-model retries, and task logging |
+| **Apache Arrow / Pandas** | `pyarrow >= 26.0`, `pandas >= 3.0` | Columnar Raw Parquet storage with strict typing and chunked processing |
+| **psycopg** | `psycopg[binary] >= 3.3` | High-throughput PostgreSQL `COPY` loading and transactional state management |
+| **Docker & Compose** | Multi-service stack | Packages and runs Airflow 3 (`apiserver`, `scheduler`, `dag-processor`, `triggerer`, `postgres`) |
+| **Git** | Feature-branch workflow | Version control with focused commits scoped by component |
 
 ---
 
-## 5. Cấu trúc dự án (Project Structure)
+## 4. Data Sources
+
+All data is ingested from the **World Bank Open Data API v2** (`source_id = 2` — *World Development Indicators*):
+
+| Dataset | API Endpoint | Raw Storage Format | Target Bronze Table |
+|---------|--------------|--------------------|---------------------|
+| **Countries & Aggregates** | `/v2/country` | Parquet (`raw_worldbank_countries.parquet`) | `bronze.raw_worldbank_countries` |
+| **Indicator Metadata & Topics** | `/v2/source/{id}/indicator` | Parquet (`raw_worldbank_indicator_metadata.parquet`) | `bronze.raw_worldbank_indicator_metadata` |
+| **Indicator Time Series** | `/v2/country/all/indicator/{code}` | Per-indicator Parquet (`raw_worldbank_indicators__<code>.parquet`) | `bronze.raw_worldbank_indicators` |
+
+Every Bronze table preserves the original JSON record in `raw_payload` (`JSONB`) alongside lineage metadata columns (`extracted_at`, `batch_id`, `source_endpoint`, `ingestion_run_id`, `ingested_at`).
+
+---
+
+## 5. Project Structure
 
 ```text
 worldbank-elt-pipeline/
 │
 ├── airflow/
 │   ├── dags/
-│   │   └── worldbank_elt_pipeline.py       # DAG hợp nhất 3 chế độ Bronze (25 task, 4 TaskGroup Medallion)
-│   └── Dockerfile                          # Image Airflow 3.4.0 tích hợp venv riêng /opt/venvs/pipeline
+│   │   └── worldbank_elt_pipeline.py       # Unified DAG with 3 Bronze modes (25 tasks, 4 Medallion TaskGroups)
+│   └── Dockerfile                          # Airflow 3.4.0 image with isolated /opt/venvs/pipeline virtualenv
 │
 ├── dbt_transform/
 │   ├── macros/
-│   │   ├── generate_schema_name.sql        # Định tuyến trực tiếp tên schema (silver, gold, error)
-│   │   └── log_dbt_test_errors.sql         # Hook on-run-end tự động ghi nhận cảnh báo/lỗi từ dbt test
+│   │   ├── generate_schema_name.sql        # Direct schema routing (silver, gold, error)
+│   │   └── log_dbt_test_errors.sql         # on-run-end hook logging dbt test warnings/failures
 │   ├── models/
-│   │   ├── staging/                        # 3 bảng Silver Staging + source.yml + cấu hình test
-│   │   ├── intermediate/                   # 2 bảng Silver Intermediate (chủ đề & độ phủ dữ liệu)
+│   │   ├── staging/                        # 3 Silver Staging models + source.yml + tests
+│   │   ├── intermediate/                   # 2 Silver Intermediate models (topics & completeness)
 │   │   ├── marts/
-│   │   │   ├── core/                       # 6 bảng Gold Star Schema (Dim, Bridge, Fact)
-│   │   │   └── analytics/                  # 5 bảng Gold Analytical Marts (Vĩ mô & Độ phủ)
-│   │   ├── errors/                         # Bảng tập trung error.dq_error_logs + test
-│   │   └── docs.md                         # Các khối định nghĩa nghiệp vụ dùng chung cho dbt Docs
-│   ├── tests/                              # Các bài test SQL đơn lẻ (singular tests)
+│   │   │   ├── core/                       # 6 Gold Star Schema models (Dims, Bridge, Fact)
+│   │   │   └── analytics/                  # 5 Gold Analytical Marts (Macro & Coverage)
+│   │   └── errors/                         # Centralized error.dq_error_logs model + tests
+│   ├── tests/                              # Singular SQL data quality tests
 │   ├── dbt_project.yml
 │   ├── packages.yml
 │   └── profiles.yml
 │
 ├── src/
 │   ├── config/
-│   │   ├── logger.py                       # Ghi log có cấu trúc tập trung ra logs/pipeline.log
-│   │   ├── pipeline.yml                    # Cấu hình mặc định cho load_mode, chunk_size, incremental, backfill
-│   │   └── settings.py                     # Nạp cấu hình kết hợp từ .env và pipeline.yml
+│   │   ├── logger.py                       # Centralized structured logging to logs/pipeline.log
+│   │   ├── pipeline.yml                    # Default load_mode, chunk_size, incremental, and backfill config
+│   │   └── settings.py                     # Merged configuration loader (.env + pipeline.yml)
 │   ├── extract/
-│   │   ├── api_client.py                   # HTTP client tự động retry và giãn cách tránh rate limit
-│   │   ├── extractor.py                    # Trích xuất phân trang dạng streaming từ World Bank API
-│   │   └── parser.py                       # Làm phẳng JSON và chuẩn hóa schema Arrow/Parquet
+│   │   ├── api_client.py                   # HTTP client with retry and rate-limit backoff
+│   │   ├── extractor.py                    # Paginated streaming extractor for World Bank API
+│   │   └── parser.py                       # JSON flattener and Arrow/Parquet schema normalizer
 │   ├── load/
-│   │   ├── loader.py                       # Nạp PostgreSQL COPY nguyên tử (append/upsert/replace)
-│   │   ├── serializer.py                   # Tuần tự hóa dữ liệu CSV/JSONB phục vụ COPY
-│   │   └── sql_ops.py                      # Tạo DDL và câu lệnh gộp bảng staging vào Bronze
+│   │   ├── loader.py                       # Atomic PostgreSQL COPY loader (append/upsert/replace)
+│   │   ├── serializer.py                   # CSV/JSONB serializer for COPY streams
+│   │   └── sql_ops.py                      # DDL generator and staging-to-Bronze merge SQL
 │   ├── pipeline/
-│   │   ├── extract_stage.py                # Giai đoạn 1: API -> Parquet + lưu checkpoint từng task
-│   │   ├── load_stage.py                   # Giai đoạn 2: Parquet -> Bronze + tự kết nối lại DB khi rớt mạng
-│   │   ├── load_only.py                    # Chế độ offline --load-only (nạp Parquet sẵn có, không gọi API)
-│   │   └── runner.py                       # Điều phối chạy ingestion và lập kế hoạch incremental
+│   │   ├── extract_stage.py                # Stage 1: API -> Parquet with per-task checkpointing
+│   │   ├── load_stage.py                   # Stage 2: Parquet -> Bronze with DB reconnect logic
+│   │   ├── load_only.py                    # Offline --load-only mode (ingests existing Parquet, skips API)
+│   │   └── runner.py                       # Ingestion orchestrator and incremental planner
 │   ├── reliability/
-│   │   ├── checkpoints.py                  # Lưu trạng thái extract/load của từng chỉ số
-│   │   ├── incremental.py                  # Lập kế hoạch chạy tăng dần theo API lastupdated & lookback_years
-│   │   ├── recovery.py                     # Khôi phục file Parquet lỗi & ánh xạ đường dẫn Windows <-> Linux
-│   │   ├── runs.py                         # Quản lý vòng đời mỗi phiên chạy ingestion_run_id
-│   │   ├── schema.py                       # Khởi tạo schema và bảng trạng thái elt_metadata
-│   │   └── watermarks.py                   # Truy vấn mốc dữ liệu cao nhất (high-watermark) đã nạp
+│   │   ├── checkpoints.py                  # Per-indicator extract/load state persistence
+│   │   ├── incremental.py                  # Incremental planner using API lastupdated & lookback_years
+│   │   ├── recovery.py                     # Corrupt Parquet recovery & Windows <-> Linux path mapping
+│   │   ├── runs.py                         # Lifecycle manager for ingestion_run_id
+│   │   ├── schema.py                       # elt_metadata schema and state table initializer
+│   │   └── watermarks.py                   # High-watermark lookup utilities
 │   └── storage/
-│       ├── database.py                     # Quản lý kết nối PostgreSQL & backfill cột raw_payload JSONB
-│       └── parquet_io.py                   # Ghi file tạm .parquet.tmp an toàn & kiểm tra chất lượng Parquet
+│       ├── database.py                     # PostgreSQL connection manager & raw_payload JSONB backfill
+│       └── parquet_io.py                   # Atomic .parquet.tmp writer & Parquet integrity checks
 │
-├── data/                                   # Thư mục lưu file Raw Parquet cục bộ (đã gitignore)
-├── logs/                                   # Log tập trung pipeline.log & dbt.log (đã gitignore)
-├── docker-compose.yml                      # Hạ tầng Airflow 3.4.0 kèm xoay vòng log Docker
-├── main.py                                 # Điểm chạy CLI bằng Python
+├── data/                                   # Local Raw Parquet directory (gitignored)
+├── logs/                                   # Centralized pipeline.log & dbt.log (gitignored)
+├── docker-compose.yml                      # Airflow 3.4.0 stack with Docker log rotation
+├── main.py                                 # Python CLI entrypoint
 ├── requirements.txt
 ├── .env.example
 ├── .dockerignore
@@ -170,44 +169,44 @@ worldbank-elt-pipeline/
 
 ---
 
-## 6. Luồng xử lý dữ liệu (Data Pipeline & Workflow)
+## 6. Data Pipeline & Workflow
 
-Dự án áp dụng mô hình **ELT** (**Extract → Load Bronze → Transform trực tiếp trong PostgreSQL bằng dbt**) và điều phối bằng Apache Airflow 3.4.0.
+The project follows an **ELT** pattern (**Extract → Load Bronze → Transform inside PostgreSQL with dbt**) orchestrated by Apache Airflow 3.4.0.
 
-### 6.1. Trích xuất (Extract)
-- Tự động khám phá danh sách chỉ số từ World Bank Source `2` (giới hạn qua `--max-indicators`, mặc định `500`) và kiểm tra mốc cập nhật `lastupdated` của API.
-- Lập kế hoạch **nạp tăng dần (incremental)** dựa trên watermark trong `elt_metadata` và cửa sổ lùi `lookback_years: 3` để bỏ qua các chỉ số chưa đổi và chỉ lấy phần năm mới/cập nhật.
-- Đọc dữ liệu phân trang dạng streaming theo từng lô (`chunk_size: 5000`), ghi vào file tạm `.parquet.tmp`, kiểm tra toàn vẹn (số dòng, schema, `batch_id`) rồi mới đổi tên nguyên tử sang `data/*.parquet`.
-- Lưu checkpoint từng chỉ số vào `elt_metadata.ingestion_checkpoints`, hỗ trợ tự chạy tiếp (`auto-resume`) khi bị gián đoạn và tự động **ánh xạ đường dẫn chéo Windows ↔ Linux** khi chạy giữa máy host và Docker container.
+### 6.1. Extract
+- Auto-discovers indicators from World Bank Source `2` (capped by `--max-indicators`, default `500`) and checks the API `lastupdated` timestamp.
+- Plans **incremental** refreshes using `elt_metadata` watermarks and a `lookback_years: 3` window, skipping unchanged indicators and fetching only new or updated years.
+- Streams paginated responses in chunks (`chunk_size: 5000`), writes to temporary `.parquet.tmp` files, validates integrity (row count, schema, `batch_id`), and atomically renames to `data/*.parquet`.
+- Persists per-indicator checkpoints in `elt_metadata.ingestion_checkpoints`, enabling `auto-resume` after interruptions and automatic **cross-platform Windows ↔ Linux path mapping** between host runs and Docker containers.
 
-### 6.2. Biến đổi (Transform)
-- Chạy trực tiếp trên PostgreSQL bằng **dbt Core** qua **17 model SQL**:
-  - **Tầng Silver (`silver`):** Khử trùng lặp từ Bronze theo khóa nghiệp vụ mới nhất (`ingested_at DESC, extracted_at DESC`), ép kiểu tọa độ và năm hợp lệ (`1960–2100`), tự động khôi phục các bản ghi thiếu `country_iso3` thông qua bảng ánh xạ `country_iso2` (`XD/XM/XN/XT/XY` → `HIC/LIC/LMC/UMC/INX`), tách nhiều chủ đề của chỉ số (`int_indicator_topics`) và tính độ phủ dữ liệu (`int_indicator_completeness`).
-  - **Tầng Gold Core (`gold`):** Xây dựng mô hình **Kimball Star Schema** (`dim_country`, `dim_indicator`, `dim_year`, `dim_topic`, `bridge_indicator_topic` và bảng `fact_indicator_values` chạy incremental).
-  - **Tầng Gold Analytics (`gold`):** Tổng hợp **5 bảng Analytical Marts** phục vụ BI, nổi bật là bảng tăng trưởng YoY/5 năm/10 năm `mart_indicator_growth` dùng chiến lược incremental `merge` theo lát cắt bị ảnh hưởng, bảng chỉ số vĩ mô dạng ngang `mart_country_macro_wide`, bảng tổng hợp khu vực/thu nhập và các bảng đánh giá độ phủ dữ liệu.
-  - **Tầng Error (`error`):** Tổng hợp mọi bản ghi lỗi từ Bronze, Silver, Gold và kết quả lỗi từ `dbt test` vào bảng `error.dq_error_logs`.
+### 6.2. Transform
+- Runs directly inside PostgreSQL via **dbt Core** across **17 SQL models**:
+  - **Silver (`silver`):** Deduplicates Bronze records by latest `(ingested_at DESC, extracted_at DESC)`, casts coordinates and valid years (`1960–2100`), recovers missing `country_iso3` values via `country_iso2` mapping (`XD/XM/XN/XT/XY` → `HIC/LIC/LMC/UMC/INX`), explodes multi-topic arrays (`int_indicator_topics`), and computes data completeness (`int_indicator_completeness`).
+  - **Gold Core (`gold`):** Builds a **Kimball Star Schema** (`dim_country`, `dim_indicator`, `dim_year`, `dim_topic`, `bridge_indicator_topic`, and incremental `fact_indicator_values`).
+  - **Gold Analytics (`gold`):** Produces **5 BI-ready Analytical Marts**, including `mart_indicator_growth` (YoY/5-year/10-year growth via affected-slice incremental `merge`), `mart_country_macro_wide`, region/income summaries, and data coverage reports.
+  - **Error (`error`):** Consolidates Bronze, Silver, Gold anomalies and `dbt test` alerts into `error.dq_error_logs`.
 
-### 6.3. Nạp dữ liệu (Load) & Điều phối
-- Stream trực tiếp từng file Parquet hợp lệ vào bảng `bronze` qua PostgreSQL `COPY` trong transaction nguyên tử.
-- Hỗ trợ 3 chế độ nạp (`append`, `upsert`, `replace`), tự bỏ qua batch đã tồn tại (`skip_duplicate_batch: true`) và tự động kết nối lại DB khi gặp lỗi mạng tạm thời (`db_max_retries: 3`).
-- Hỗ trợ chế độ **`--load-only`** (`parquet_to_bronze` trên Airflow) để nạp lại toàn bộ file Parquet có sẵn trên đĩa mà không cần gọi lại API.
-- Điều phối bằng **Airflow 3.4.0** với 1 DAG thống nhất gồm **25 task**: rẽ nhánh 3 chế độ Bronze (`api_to_bronze`, `parquet_to_bronze`, `skip_bronze`) và tách riêng **17 bảng dbt thành 17 task độc lập** trong 4 `TaskGroup` (`silver_layer`, `gold_star_schema`, `gold_analytics_marts`, `quality_and_docs`), mỗi task dùng `--target-path /tmp/dbt_targets/<model>` riêng để chạy song song an toàn và cho phép retry/clear đúng từng bảng bị lỗi.
+### 6.3. Load & Orchestration
+- Streams each validated Parquet file into `bronze` tables via PostgreSQL `COPY` inside an atomic transaction.
+- Supports 3 load modes (`append`, `upsert`, `replace`), skips already ingested batches (`skip_duplicate_batch: true`), and retries transient DB connection failures (`db_max_retries: 3`).
+- Provides **`--load-only`** (`parquet_to_bronze` in Airflow) to replay existing Parquet files from disk without hitting the API.
+- Orchestrated by a single unified **Airflow 3.4.0** DAG with **25 tasks**: branches across 3 Bronze modes (`api_to_bronze`, `parquet_to_bronze`, `skip_bronze`) and executes **17 dbt models as 17 independent tasks** organized into 4 `TaskGroup`s (`silver_layer`, `gold_star_schema`, `gold_analytics_marts`, `quality_and_docs`). Each task uses an isolated `--target-path /tmp/dbt_targets/<model>` for safe parallel execution and per-model retry/clear.
 
 ---
 
-## 7. Mô hình hóa dữ liệu (Data Modeling)
+## 7. Data Modeling
 
-Kho dữ liệu PostgreSQL (`WorldBank_DWH`) được chia thành **5 schema** rõ ràng:
+The PostgreSQL warehouse (`WorldBank_DWH`) is organized into **5 schemas**:
 
-| Schema | Vai trò | Danh sách bảng / model |
-|---|---|---|
-| `bronze` | Lưu dữ liệu thô nguyên bản từ API | `raw_worldbank_countries`, `raw_worldbank_indicator_metadata`, `raw_worldbank_indicators` |
-| `elt_metadata` | Quản trị trạng thái & checkpoint | `ingestion_runs`, `ingestion_checkpoints` |
-| `silver` | Dữ liệu đã làm sạch, chuẩn hóa & bổ sung | `stg_worldbank_countries`, `stg_worldbank_indicator_metadata`, `stg_worldbank_indicator_values` *(inc)*, `int_indicator_topics`, `int_indicator_completeness` |
+| Schema | Role | Tables / Models |
+|--------|------|-----------------|
+| `bronze` | Raw API payloads preserved as received | `raw_worldbank_countries`, `raw_worldbank_indicator_metadata`, `raw_worldbank_indicators` |
+| `elt_metadata` | Pipeline state & checkpoint tracking | `ingestion_runs`, `ingestion_checkpoints` |
+| `silver` | Cleaned, standardized & enriched data | `stg_worldbank_countries`, `stg_worldbank_indicator_metadata`, `stg_worldbank_indicator_values` *(inc)*, `int_indicator_topics`, `int_indicator_completeness` |
 | `gold` | Star Schema + Analytical Marts | **Core (6):** `dim_country`, `dim_indicator`, `dim_year`, `dim_topic`, `bridge_indicator_topic`, `fact_indicator_values` *(inc)*<br>**Marts (5):** `mart_country_macro_wide`, `mart_indicator_growth` *(inc)*, `mart_region_income_summary`, `mart_data_coverage_by_indicator`, `mart_data_coverage_by_country` |
-| `error` | Cách ly lỗi & nhật ký kiểm thử DQ | `dq_error_logs` *(inc)* |
+| `error` | Quarantine & DQ test audit log | `dq_error_logs` *(inc)* |
 
-### Sơ đồ Star Schema tầng Gold
+### Gold Layer Star Schema Diagram
 
 ```mermaid
 erDiagram
@@ -266,20 +265,20 @@ erDiagram
 
 ---
 
-## 8. Chất lượng dữ liệu & Kiểm thử (Data Quality & Testing)
+## 8. Data Quality & Testing
 
-Chất lượng dữ liệu được kiểm soát xuyên suốt từ lúc ghi file đến khi hoàn tất tầng phân tích:
+Data quality is enforced continuously from Parquet creation through final analytics models:
 
-- **Kiểm tra toàn vẹn Parquet (`src/storage/parquet_io.py`):** Mọi file Parquet sau khi trích xuất đều được xác thực footer, số dòng khớp thực tế, đủ cột metadata và khớp `batch_id`. File hỏng sẽ tự động được trích xuất lại từ API.
-- **Tự động khôi phục & cách ly lỗi:** Các dòng thiếu `country_iso3` ở Bronze được tầng Silver tự khôi phục bằng `country_iso2` (`action_taken = 'RECOVERED_IN_SILVER'`); các dòng không thể cứu hoặc năm ngoài khoảng `[1960, 2100]` bị cách ly (`QUARANTINED`) khỏi luồng dữ liệu sạch.
-- **100 bài kiểm thử dbt tự động:**
-  - **Generic tests:** Kiểm tra `not_null`, `unique`, `relationships` (toàn vẹn khóa ngoại trên toàn bộ Star Schema), `accepted_values` và khóa tổ hợp `dbt_utils.unique_combination_of_columns`.
+- **Parquet integrity verification (`src/storage/parquet_io.py`):** Every written Parquet file is checked for a valid footer, matching row count, required metadata columns, and matching `batch_id`. Corrupt files are automatically re-extracted from the API.
+- **Auto-recovery & quarantine:** Rows missing `country_iso3` in Bronze are recovered in Silver using `country_iso2` (`action_taken = 'RECOVERED_IN_SILVER'`). Unrecoverable rows or years outside `[1960, 2100]` are quarantined (`QUARANTINED`) away from clean tables.
+- **100 automated dbt tests:**
+  - **Generic tests:** Validate `not_null`, `unique`, `relationships` (referential integrity across the entire Star Schema), `accepted_values`, and composite keys via `dbt_utils.unique_combination_of_columns`.
   - **Singular SQL tests:**
-    - `assert_bridge_weighting_sums_to_one.sql`: đảm bảo tổng trọng số `weighting_factor` theo từng chỉ số luôn bằng `1.0` (chống đếm trùng khi gom nhóm theo chủ đề).
-    - `assert_no_orphan_topics_for_indicators.sql`: đảm bảo 100% chỉ số trong `dim_indicator` đều có liên kết trong `bridge_indicator_topic`.
-- **Bảng nhật ký lỗi tập trung (`error.dq_error_logs`):** Gom toàn bộ lỗi schema ở Bronze, lỗi khóa mồ côi ở Silver, cảnh báo bất thường nghiệp vụ ở Gold (GDP/dân số âm, tỉ lệ thất nghiệp ngoài `[0, 100]`) và bản ghi `TEST_ALERT` được macro `on-run-end` `log_dbt_test_errors` tự động ghi nhận.
+    - `assert_bridge_weighting_sums_to_one.sql`: guarantees `weighting_factor` sums to `1.0` per indicator (preventing double counting when grouping by topic).
+    - `assert_no_orphan_topics_for_indicators.sql`: guarantees 100% of indicators in `dim_indicator` map to `bridge_indicator_topic`.
+- **Centralized error log (`error.dq_error_logs`):** Consolidates Bronze schema issues, Silver orphan keys, Gold business anomalies (negative GDP/population, unemployment outside `[0, 100]`), and `TEST_ALERT` records captured automatically by the `on-run-end` macro `log_dbt_test_errors`.
 
-Chạy toàn bộ kiểm thử chất lượng dữ liệu bằng dbt:
+Run the full dbt data quality test suite:
 
 ```bash
 dbt test --project-dir dbt_transform --profiles-dir dbt_transform --log-path logs
@@ -287,24 +286,24 @@ dbt test --project-dir dbt_transform --profiles-dir dbt_transform --log-path log
 
 ---
 
-## 9. Cài đặt & Cấu hình (Installation & Configuration)
+## 9. Installation & Configuration
 
-### Yêu cầu môi trường
+### Prerequisites
 
-- **Python** 3.12+ (nếu chạy CLI trực tiếp trên máy)
-- **PostgreSQL** 18 cho kho dữ liệu đích `WorldBank_DWH` (Airflow DB dùng PostgreSQL 16 trong Docker Compose)
-- **Docker** và **Docker Compose** (khuyến nghị để chạy Airflow 3.4.0)
+- **Python** 3.12+ (for local CLI execution)
+- **PostgreSQL** 18 for the target `WorldBank_DWH` database (Airflow metadata uses PostgreSQL 16 in Docker Compose)
+- **Docker** and **Docker Compose** (recommended for Airflow 3.4.0)
 
-### Cài đặt
+### Installation
 
-1. **Clone mã nguồn:**
+1. **Clone the repository:**
 
 ```bash
 git clone https://github.com/phamminhtoan-de/worldbank-elt-pipeline.git
 cd worldbank-elt-pipeline
 ```
 
-2. **Tạo môi trường ảo Python và cài đặt thư viện (nếu chạy CLI trực tiếp trên máy):**
+2. **Create a Python virtual environment and install dependencies (for local CLI runs):**
 
 ```bash
 python -m venv .venv
@@ -317,60 +316,60 @@ pip install -r requirements.txt
 pip install "dbt-core==1.12.7" "dbt-postgres==1.11.0"
 ```
 
-3. **Cài đặt gói mở rộng của dbt:**
+3. **Install dbt packages:**
 
 ```bash
 dbt deps --project-dir dbt_transform --profiles-dir dbt_transform
 ```
 
-### Cấu hình biến môi trường
+### Environment Configuration
 
-Sao chép file mẫu `.env.example` thành `.env`:
+Copy `.env.example` to `.env`:
 
 ```bash
 cp .env.example .env
 ```
 
-Điền thông tin kết nối PostgreSQL Data Warehouse (`TGT_DB_*`), cấu hình World Bank API (`WORLD_BANK_*`) và cấu hình Docker Airflow 3 (`AIRFLOW_*`) trong file `.env`. Đảm bảo database `WorldBank_DWH` trên PostgreSQL đã khởi chạy.
+Fill in PostgreSQL Data Warehouse credentials (`TGT_DB_*`), World Bank API settings (`WORLD_BANK_*`), and Docker Airflow 3 settings (`AIRFLOW_*`) in `.env`. Ensure the `WorldBank_DWH` database is running on PostgreSQL.
 
 ---
 
-## 10. Hướng dẫn chạy & Giám sát (Execution & Monitoring)
+## 10. Execution & Monitoring
 
-### Cách 1: Chạy qua Apache Airflow + Docker Compose (Khuyến nghị)
+### Option 1: Apache Airflow + Docker Compose (Recommended)
 
-Build và khởi chạy toàn bộ stack Airflow 3.4.0:
+Build and start the Airflow 3.4.0 stack:
 
 ```bash
 docker compose up -d --build
 ```
 
-Truy cập giao diện Airflow Web UI tại **http://localhost:8080** (tài khoản cấu hình trong `.env`, mặc định `airflow` / `airflow`), bỏ tạm dừng (unpause) DAG `worldbank_elt_pipeline` rồi bấm **Trigger DAG w/ config** để chọn 1 trong 3 chế độ:
+Open the Airflow Web UI at **http://localhost:8080** (credentials from `.env`, default `airflow` / `airflow`), unpause DAG `worldbank_elt_pipeline`, and click **Trigger DAG w/ config** to select one of three modes:
 
-| `bronze_mode` | Hành vi thực thi |
-|---|---|
-| `api_to_bronze` | Gọi World Bank API → ghi Parquet (`data/`) → nạp PostgreSQL `bronze` → chạy 17 bảng dbt → Test & Docs |
-| `parquet_to_bronze` | Không gọi API; nạp trực tiếp từ các file Parquet sẵn có (`--load-only`) → `bronze` → chạy 17 bảng dbt → Test & Docs |
-| `skip_bronze` | Bỏ qua tầng Bronze; chỉ chạy lại toàn bộ các tầng dbt Silver → Gold → Error → Test & Docs |
+| `bronze_mode` | Execution Behavior |
+|---------------|--------------------|
+| `api_to_bronze` | Calls World Bank API → writes Parquet (`data/`) → loads PostgreSQL `bronze` → runs 17 dbt models → Test & Docs |
+| `parquet_to_bronze` | Skips API calls; loads existing Parquet files (`--load-only`) → `bronze` → runs 17 dbt models → Test & Docs |
+| `skip_bronze` | Skips Bronze entirely; runs dbt Silver → Gold → Error → Test & Docs |
 
-Các tham số cấu hình thêm trên giao diện Trigger: `data_dir` (mặc định `data`), `fresh` (`false`), `max_indicators` (`500`) và `dbt_full_refresh` (`false`).
+Additional Trigger parameters: `data_dir` (default `data`), `fresh` (`false`), `max_indicators` (`500`), and `dbt_full_refresh` (`false`).
 
-### Cách 2: Chạy trực tiếp qua CLI cục bộ
+### Option 2: Local CLI
 
-**1. Nạp dữ liệu tầng Bronze (Python):**
+**1. Ingest the Bronze layer (Python):**
 
 ```bash
-# Chạy đầy đủ API -> Parquet -> PostgreSQL Bronze (có auto-resume & incremental)
+# Full run: API -> Parquet -> PostgreSQL Bronze (with auto-resume & incremental)
 python main.py --max-indicators 500
 
-# Chỉ nạp từ các file Parquet sẵn có trên đĩa (không gọi API)
+# Load existing Parquet files from disk only (no API calls)
 python main.py --load-only --data-dir data
 
-# Tạo phiên chạy mới hoàn toàn thay vì resume checkpoint cũ
+# Start a fresh run instead of resuming previous checkpoints
 python main.py --fresh --mode append
 ```
 
-**2. Chạy biến đổi dbt, kiểm thử và xem tài liệu:**
+**2. Run dbt transformations, tests, and documentation:**
 
 ```bash
 dbt run --project-dir dbt_transform --profiles-dir dbt_transform --log-path logs
@@ -379,50 +378,50 @@ dbt docs generate --project-dir dbt_transform --profiles-dir dbt_transform --log
 dbt docs serve --project-dir dbt_transform --profiles-dir dbt_transform
 ```
 
-### Giám sát & Nhật ký (Monitoring & Logging)
+### Monitoring & Logging
 
-- **Airflow Web UI (`http://localhost:8080`):** Theo dõi trực quan toàn bộ **25 task** (thời gian chạy, log chi tiết và khả năng Clear/Retry độc lập từng bảng trong 17 bảng dbt qua 4 `TaskGroup`).
-- **Nhật ký kiểm soát lỗi (`error.dq_error_logs`):** Truy vấn tập trung toàn bộ các dòng lỗi đã khôi phục (`RECOVERED_IN_SILVER`), cách ly (`QUARANTINED`), gắn cờ nghiệp vụ hoặc cảnh báo từ `dbt test` (`TEST_ALERT`), kèm dữ liệu gốc dạng `JSONB` và mã `dbt_invocation_id`.
-- **Tài liệu tương tác (`dbt Docs`):** Xem mô tả từng bảng/cột (tích hợp `dbt_transform/models/docs.md`), SQL đã biên dịch và sơ đồ Lineage Graph qua `dbt docs serve`.
-- **Hệ thống log tập trung:** Toàn bộ nhật ký chạy Python và dbt được lưu gọn tại `logs/pipeline.log` và `logs/dbt.log`.
-
----
-
-## 11. Kết quả & Hướng phát triển (Results & Future Improvements)
-
-### Kết quả đầu ra
-
-Sau khi pipeline chạy hoàn tất, hệ thống cung cấp các đầu ra chính sau:
-
-- **Kho dữ liệu PostgreSQL (`WorldBank_DWH`):**
-  - **Star Schema tầng `gold`:** `dim_country` (phân tách 217 quốc gia thật và 79 thực thể tổng hợp qua cờ `is_aggregate`), `dim_indicator` (500+ chỉ số có gắn cờ `is_additive` và phân hạng chất lượng `quality_tier`), `dim_year`, `dim_topic`, bảng cầu có trọng số `bridge_indicator_topic` và bảng sự kiện `fact_indicator_values`.
-  - **5 bảng Analytical Marts tầng `gold`:**
-    - `mart_country_macro_wide`: Bảng xoay ngang các chỉ số vĩ mô chủ chốt (GDP, GDP bình quân đầu người, dân số, lạm phát, thất nghiệp, thương mại...) theo quốc gia và năm.
-    - `mart_indicator_growth`: Tính toán tốc độ tăng trưởng và chênh lệch 1 năm (YoY), 5 năm và 10 năm theo cơ chế incremental `merge`.
-    - `mart_region_income_summary`: Tổng hợp chỉ số theo khu vực địa lý và nhóm thu nhập (đã lọc an toàn `is_aggregate = false` và `is_additive`).
-    - `mart_data_coverage_by_indicator` & `mart_data_coverage_by_country`: Báo cáo độ phủ dữ liệu và tỉ lệ NULL từ năm 2000 trở đi.
-- **Nhật ký kiểm soát lỗi (`error.dq_error_logs`):** Bảng truy vấn được toàn bộ các dòng lỗi đã khôi phục, cách ly, gắn cờ hoặc cảnh báo từ `dbt test`, kèm dữ liệu gốc dạng `JSONB` và mã `dbt_invocation_id`.
-- **Biểu đồ vận hành Airflow 3.4.0:** Theo dõi trực quan toàn bộ **25 task** (thời gian chạy, log chi tiết và khả năng Clear/Retry độc lập từng bảng trong 17 bảng dbt) tại `http://localhost:8080`.
-- **Trang tài liệu dữ liệu tương tác (`dbt Docs`):** Mô tả đầy đủ từng bảng/cột (tích hợp `docs.md`), câu lệnh SQL đã biên dịch và sơ đồ dòng chảy dữ liệu (Lineage Graph) qua `dbt docs serve`.
-- **Hệ thống log tập trung:** Toàn bộ nhật ký chạy Python và dbt được lưu gọn tại `logs/pipeline.log` và `logs/dbt.log`.
-
-### Hướng phát triển tiếp theo
-
-- **Lưu trữ Raw Parquet trên Object Storage (MinIO / S3):** Chuyển vùng staging từ thư mục cục bộ `data/` sang S3-compatible storage để tách biệt hoàn toàn lớp dữ liệu thô và dễ mở rộng đa node.
-- **Bổ sung CI tự động trên GitHub Actions:** Thiết lập workflow kiểm thử Python và chạy `dbt build` / `dbt test` tự động trên PostgreSQL container cho mỗi Pull Request.
-- **Tích hợp BI Dashboard:** Kết nối trực tiếp các bảng `mart_*` tầng `gold` với Metabase / Apache Superset / Power BI phục vụ báo cáo vĩ mô trực quan.
+- **Airflow Web UI (`http://localhost:8080`):** Monitor all **25 tasks** (durations, task logs, and independent Clear/Retry for each of the 17 dbt models across 4 `TaskGroup`s).
+- **Data quality audit log (`error.dq_error_logs`):** Query recovered (`RECOVERED_IN_SILVER`), quarantined (`QUARANTINED`), business-flagged, and `dbt test` (`TEST_ALERT`) records in one place, complete with `JSONB` payloads and `dbt_invocation_id`.
+- **Interactive documentation (`dbt Docs`):** Browse table/column descriptions (maintained directly in dbt YAML schemas), compiled SQL, and the Lineage Graph via `dbt docs serve`.
+- **Centralized log files:** Python and dbt execution logs are consolidated in `logs/pipeline.log` and `logs/dbt.log`.
 
 ---
 
-## 12. Tài liệu tham khảo & Tác giả (References & Author)
+## 11. Results & Future Improvements
 
-### Tài liệu tham khảo
+### Results & Output
+
+Once complete, the pipeline delivers:
+
+- **PostgreSQL Data Warehouse (`WorldBank_DWH`):**
+  - **Gold Star Schema:** `dim_country` (separating 217 sovereign countries from 79 aggregate entities via `is_aggregate`), `dim_indicator` (500+ indicators with `is_additive` and `quality_tier`), `dim_year`, `dim_topic`, weighted `bridge_indicator_topic`, and `fact_indicator_values`.
+  - **5 Gold Analytical Marts:**
+    - `mart_country_macro_wide`: Wide pivoted table of core macroeconomic indicators (GDP, GDP per capita, population, inflation, unemployment, trade, etc.) by country and year.
+    - `mart_indicator_growth`: 1-year (YoY), 5-year, and 10-year growth/change metrics maintained via incremental `merge`.
+    - `mart_region_income_summary`: Regional and income-group aggregations (safely filtered by `is_aggregate = false` and `is_additive`).
+    - `mart_data_coverage_by_indicator` & `mart_data_coverage_by_country`: Data coverage and NULL-rate reports from 2000 onward.
+- **Data Quality Audit Log (`error.dq_error_logs`):** Queryable table tracking all recovered, quarantined, flagged, and `dbt test` alert records with raw `JSONB` payloads and `dbt_invocation_id`.
+- **Airflow 3.4.0 Operational View:** Visual status across all **25 tasks** with independent Clear/Retry for each of the 17 dbt models at `http://localhost:8080`.
+- **Interactive Data Catalog (`dbt Docs`):** Complete model/column metadata defined in dbt YAML files, compiled SQL, and Lineage Graph via `dbt docs serve`.
+- **Centralized Logs:** Consolidated Python and dbt logs saved at `logs/pipeline.log` and `logs/dbt.log`.
+
+### Future Improvements
+
+- **Object Storage Staging (MinIO / S3):** Move Raw Parquet staging from local `data/` directories to S3-compatible object storage to decouple storage and support multi-node execution.
+- **GitHub Actions CI:** Add automated Python tests plus `dbt build` / `dbt test` workflows against a PostgreSQL container on pull requests.
+- **BI Dashboards:** Connect Gold `mart_*` tables directly to Metabase, Apache Superset, or Power BI for macroeconomic reporting.
+
+---
+
+## 12. References & Author
+
+### References
 
 - [World Bank Indicators API v2 Documentation](https://datahelpdesk.worldbank.org/knowledgebase/articles/889392-about-the-indicators-api-documentation)
 - [Apache Airflow Documentation](https://airflow.apache.org/docs/)
 - [dbt Core Documentation](https://docs.getdbt.com/docs/introduction)
 - [PostgreSQL Documentation](https://www.postgresql.org/docs/)
 
-### Tác giả
+### Author
 
-- **Tác giả:** Toan Pham (`phamminhtoan318@gmail.com`)
+- **Author:** Toan Pham ([@phamminhtoan-de](https://github.com/phamminhtoan-de) · phamminhtoan318@gmail.com)

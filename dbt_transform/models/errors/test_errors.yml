@@ -2,44 +2,44 @@ version: 2
 
 models:
   - name: dq_error_logs
-    description: "Bảng quản trị lỗi Data Quality hợp nhất duy nhất trong schema `error` (chạy `incremental` + `merge`, giữ nguyên `first_detected_at`): tập hợp mọi bản ghi bất thường của tầng `BRONZE`, `SILVER`, `GOLD` cùng cảnh báo/lỗi từ `dbt test` (`DBT_TEST`) qua hook `on-run-end`."
+    description: "Unified Data Quality error management table in schema `error` (`incremental` + `merge`, preserving `first_detected_at`): consolidates anomalies across `BRONZE`, `SILVER`, and `GOLD` plus `dbt test` warnings/failures (`DBT_TEST`) captured via the `on-run-end` hook."
     columns:
       - name: error_id
-        description: "Khóa đại diện chống trùng lặp cho mỗi lỗi (dùng làm `unique_key` khi `MERGE`)."
+        description: "Deduplication surrogate key for each error record (used as `unique_key` in `MERGE`)."
         data_tests:
           - unique
           - not_null
       - name: layer
-        description: "Tầng phát sinh lỗi: `BRONZE`, `SILVER`, `GOLD`, hoặc `DBT_TEST`."
+        description: "Layer where the error originated: `BRONZE`, `SILVER`, `GOLD`, or `DBT_TEST`."
         data_tests:
           - not_null
           - accepted_values:
               arguments:
                 values: ['BRONZE', 'SILVER', 'GOLD', 'DBT_TEST']
       - name: source_table
-        description: "Tên bảng nguồn phát sinh lỗi hoặc tên `dbt test` bị cảnh báo/lỗi."
+        description: "Source table name or `dbt test` name that raised the alert/failure."
         data_tests:
           - not_null
       - name: record_key
-        description: "Khóa nhận diện ngắn gọn của dòng bị lỗi (ví dụ: `indicator_code | country_iso3 | year`)."
+        description: "Compact identifier for the failing row (e.g., `indicator_code | country_iso3 | year`)."
       - name: error_code
-        description: "Mã phân loại lỗi chuẩn hoá (ví dụ: `MISSING_COUNTRY_ISO3`, `UNRESOLVED_COUNTRY_ISO3`, `DBT_TEST_WARN`)."
+        description: "Standardized error classification code (e.g., `MISSING_COUNTRY_ISO3`, `UNRESOLVED_COUNTRY_ISO3`, `DBT_TEST_WARN`)."
         data_tests:
           - not_null
       - name: error_reason
-        description: "Diễn giải chi tiết lý do dòng bị ghi nhận lỗi."
+        description: "Detailed explanation of why the record was logged."
         data_tests:
           - not_null
       - name: action_taken
-        description: "{{ doc('doc_action_taken') }}"
+        description: "Data Quality action taken on the anomalous record: RECOVERED_IN_SILVER (Bronze source error fixed in Silver, e.g., mapping country_iso2 to HIC/LIC/LMC/UMC/INX), QUARANTINED (unrecoverable record excluded from clean data), FLAGGED (Gold business anomaly alert), or TEST_ALERT (dbt test warning/failure logged via on-run-end hook)."
         data_tests:
           - not_null
           - accepted_values:
               arguments:
                 values: ['RECOVERED_IN_SILVER', 'QUARANTINED', 'FLAGGED', 'TEST_ALERT']
       - name: record_payload
-        description: "Dữ liệu chi tiết của dòng lỗi được đóng gói dưới dạng JSONB."
+        description: "Full detail payload of the failing row serialized as JSONB."
       - name: first_detected_at
-        description: "Thời điểm phát hiện lỗi lần đầu (đóng băng nhờ `merge_exclude_columns`)."
+        description: "Timestamp when the error was first detected (frozen via `merge_exclude_columns`)."
       - name: last_detected_at
-        description: "Thời điểm kiểm tra gần nhất vẫn ghi nhận lỗi này."
+        description: "Most recent check timestamp where this error was still observed."
