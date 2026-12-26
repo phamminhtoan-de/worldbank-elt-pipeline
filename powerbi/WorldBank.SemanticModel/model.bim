@@ -191,6 +191,12 @@
             "expression": "VAR Y = MAX ( 'Insights'[Year] ) RETURN CALCULATE ( DISTINCTCOUNT ( 'Insights'[Economy] ), 'Insights'[Year] = Y )",
             "formatString": "#,0",
             "lineageTag": "b1964d17-656f-5d34-88ff-4ec830a18e57"
+          },
+          {
+            "name": "Latest year",
+            "expression": "MAX ( 'Insights'[Year] )",
+            "formatString": "0",
+            "lineageTag": "142d16f3-e4db-57ed-92fb-d2a0ea0d1bf2"
           }
         ]
       }
