@@ -15,6 +15,23 @@ def build(*flags):
     subprocess.run(["dbt", "run", "--profiles-dir", ".", *flags], cwd="dbt_transform", check=True)
 
 
+def revision(conn, value, run_id):
+    conn.execute("""
+        insert into bronze.raw_worldbank_indicators
+        select indicator_code, country_iso3, country_iso2, country_name, year, %s::float, "decimal",
+               source_id, last_updated, %s, now(), now()
+        from bronze.raw_worldbank_indicators
+        where country_iso3 = 'VNM' and year = 2012 and ingestion_run_id = 'a'
+    """, (value, run_id))
+
+
+def growth(conn):
+    return conn.execute("""
+        select * from gold.mart_indicator_growth
+        order by indicator_code, country_iso3, year
+    """).fetchall()
+
+
 def check(conn):
     conn.execute(Path("ci/observations.sql").read_text())
     build()
@@ -25,6 +42,20 @@ def check(conn):
         ("currency_usd", 150, 75, 75, 50, 100),
         ("currency_lcu", None, None, None, None, None),
     ])
+    revision(conn, None, "withdrawn")
+    build()
+    check_rows(conn.execute("""
+        select year, yoy_pct_change, cagr_5y is not null, cagr_10y
+        from gold.mart_indicator_growth
+        where country_iso3 = 'VNM' and value_type = 'currency_usd' order by year
+    """).fetchall(), [(year, None, year == 2022, None) for year in (2013, 2017, 2022)])
+    check_rows(conn.execute("""
+        select country_rank_in_year from gold.mart_indicator_growth
+        where country_iso3 = 'PHL' and year = 2012 order by indicator_code
+    """).fetchall(), [(1,), (None,)])
+    incremental = growth(conn)
+    build("--full-refresh")
+    check_rows(growth(conn), incremental)
 
 
 if __name__ == "__main__":
