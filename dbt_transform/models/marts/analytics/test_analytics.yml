@@ -59,7 +59,7 @@ models:
         description: "Descending value rank within the same indicator and year (ranks sovereign countries only, `is_aggregate = false`)."
 
   - name: mart_region_income_summary
-    description: "Summary mart grouped by Region × Income Level (~329,707 rows), calculated solely over sovereign countries (`is_aggregate = false`) to avoid double counting, providing mean, median (`PERCENTILE_CONT`), min/max, and sum (`sum_value` populated only when `is_additive = true`)."
+    description: "Summary mart grouped by Region × Income Level (~329,707 rows), calculated solely over sovereign countries (`is_aggregate = false`) to avoid double counting, suppressing cross-country statistics for local currency units, otherwise providing mean, median (`PERCENTILE_CONT`), min/max, and sum (`sum_value` populated only when `is_additive = true`)."
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
