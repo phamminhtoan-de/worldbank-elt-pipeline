@@ -11,6 +11,8 @@
 
 ---
 
+**[Power BI · GDP by economy](powerbi/README.md)** — [Download the populated demo](powerbi/demo/WorldBank.pbix) or open the editable project to connect PostgreSQL.
+
 ## 1. Overview
 
 **World Bank Global Development ELT** is an end-to-end data engineering platform that ingests global macroeconomic and development indicators from the **World Bank Open Data API (v2)** into **PostgreSQL**, transforms data with **dbt** across a **Medallion architecture (Bronze → Silver → Gold + Error Quarantine)**, and orchestrates the full workflow with **Apache Airflow 3.4.0** on Docker.
@@ -416,7 +418,7 @@ Once complete, the pipeline delivers:
 ### Future Improvements
 
 - **Object Storage Staging (MinIO / S3):** Move Raw Parquet staging from local `data/` directories to S3-compatible object storage to decouple storage and support multi-node execution.
-    GOLD_MART --> BI["BI Dashboards / SQL Analytics"]
+- **Reporting:** Add inflation and employment analysis to the [Power BI report](powerbi/README.md).
 
 ---
 
