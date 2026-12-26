@@ -10,3 +10,13 @@ def test_skip_unchanged_indicator():
         [META, GDP], set(), {"gdp": WATERMARK, "metadata": WATERMARK},
         date_range="1960:2024", current_api_updated="2025-01-01",
     ) == ((), {})
+
+
+def test_revision_refreshes_metadata_and_bounds_lookback():
+    tasks, overrides = plan_incremental_tasks(
+        [GDP, META], {"metadata", "gdp"}, {"gdp": WATERMARK},
+        date_range="2022:2024", current_api_updated="2025-01-02",
+        lookback_years=3, base_load_mode="upsert",
+    )
+    assert tasks == (META, GDP)
+    assert overrides == {"gdp": {"date_range": "2022:2024", "load_mode": "upsert"}}
