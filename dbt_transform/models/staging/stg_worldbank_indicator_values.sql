@@ -3,6 +3,7 @@
         materialized='incremental',
         incremental_strategy='merge',
         unique_key=['indicator_code', 'country_iso3', 'year'],
+        post_hook="delete from {{ this }} where value is null",
         indexes=[
             {'columns': ['indicator_code', 'country_iso3', 'year'], 'unique': True},
             {'columns': ['ingested_at']}
@@ -38,7 +39,7 @@ source_rows as (
         on nullif(trim(raw.indicator_code), '') = m_valid.indicator_code
     where raw.year between 1960 and 2100
     {% if is_incremental() %}
-      and raw.ingested_at > (
+      and raw.ingested_at >= (
           select coalesce(max(ingested_at), '1900-01-01'::timestamptz)
           from {{ this }}
       )
@@ -77,4 +78,16 @@ select
     ingested_at
 from ranked
 where rn = 1
-  and value is not null
+  and (
+      value is not null
+      {% if is_incremental() %}
+      -- Pass withdrawals through MERGE only for previously published keys.
+      -- The post-hook removes them before this transaction commits.
+      or exists (
+          select 1 from {{ this }} as old
+          where old.indicator_code = ranked.indicator_code
+            and old.country_iso3 = ranked.country_iso3
+            and old.year = ranked.year
+      )
+      {% endif %}
+  )

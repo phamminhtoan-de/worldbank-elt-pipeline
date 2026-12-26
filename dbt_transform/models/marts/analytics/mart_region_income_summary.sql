@@ -61,10 +61,10 @@ select
         (count(*)::numeric / nullif(gs.total_country_in_group, 0)) * 100,
         2
     ) as group_coverage_pct,
-    avg(cf.indicator_value) as avg_value,
-    percentile_cont(0.5) within group (order by cf.indicator_value) as median_value,
-    min(cf.indicator_value) as min_value,
-    max(cf.indicator_value) as max_value,
+    case when cf.value_type <> 'currency_lcu' then avg(cf.indicator_value) end as avg_value,
+    case when cf.value_type <> 'currency_lcu' then percentile_cont(0.5) within group (order by cf.indicator_value) end as median_value,
+    case when cf.value_type <> 'currency_lcu' then min(cf.indicator_value) end as min_value,
+    case when cf.value_type <> 'currency_lcu' then max(cf.indicator_value) end as max_value,
     case
         when cf.is_additive then sum(cf.indicator_value)
     end as sum_value

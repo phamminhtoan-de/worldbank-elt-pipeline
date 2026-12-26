@@ -50,8 +50,9 @@ classified as (
         *,
         case
             when lower(coalesce(unit_parsed, indicator_name)) ~ '(%|percent|rate)' then 'percent'
+            when lower(coalesce(unit_parsed, indicator_name)) ~ '\m(lcu|local currency)\M' then 'currency_lcu'
             when lower(coalesce(unit_parsed, indicator_name)) ~ '(per capita|per [a-z])' then 'per_capita'
-            when lower(coalesce(unit_parsed, indicator_name)) ~ '(us\$|dollar|lcu)' then 'currency_usd'
+            when lower(coalesce(unit_parsed, indicator_name)) ~ '(us\$|dollar)' then 'currency_usd'
             when lower(coalesce(unit_parsed, indicator_name)) ~ '(index|score|estimate|rank)' then 'index'
             when lower(coalesce(unit_parsed, indicator_name)) ~ '(total|number|sq\. km|hectare|population|ton|kwh)' then 'count'
             else 'other'

@@ -4,6 +4,7 @@
         incremental_strategy='merge',
         unique_key=['country_iso3', 'indicator_code', 'year'],
         tags=['heavy'],
+        pre_hook="{{ capture_withdrawn_growth() }}",
         indexes=[
             {'columns': ['country_iso3', 'indicator_code', 'year'], 'unique': True},
             {'columns': ['indicator_code', 'year']},
@@ -29,10 +30,14 @@ changed_slices as (
         indicator_key,
         year_key
     from fact_all
-    where ingested_at > (
+    where ingested_at >= (
         select coalesce(max(ingested_at), '1900-01-01'::timestamptz)
         from {{ this }}
     )
+    union
+    select i.indicator_key, w.year
+    from pg_temp.withdrawn_growth as w
+    inner join {{ ref('dim_indicator') }} as i using (indicator_code)
 ),
 
 affected_slices as (
@@ -85,7 +90,7 @@ select
             power((f.indicator_value / f10.indicator_value)::double precision, 1.0 / 10.0) - 1.0
     end as cagr_10y,
     case
-        when not c.is_aggregate then
+        when not c.is_aggregate and i.value_type <> 'currency_lcu' then
             rank() over (
                 partition by f.indicator_key, f.year_key, c.is_aggregate
                 order by f.indicator_value desc

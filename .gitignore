@@ -5,6 +5,5 @@ __pycache__/
 logs/
 data/
 .pytest_cache/
-/tests/
 dbt_transform/.user.yml
 airflow/logs/
