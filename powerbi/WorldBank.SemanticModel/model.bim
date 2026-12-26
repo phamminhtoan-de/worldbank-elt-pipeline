@@ -5,7 +5,26 @@
     "culture": "en-US",
     "defaultPowerBIDataSourceVersion": "powerBI_V3",
     "sourceQueryCulture": "en-US",
-    "expressions": [],
+    "expressions": [
+      {
+        "name": "UseDemo",
+        "kind": "m",
+        "expression": "true meta [IsParameterQuery=true, Type=\"Logical\", IsParameterQueryRequired=true]",
+        "lineageTag": "882f2ac0-ab34-5828-a3a2-fd5fe9fdd4f9"
+      },
+      {
+        "name": "ServerName",
+        "kind": "m",
+        "expression": "\"localhost:5432\" meta [IsParameterQuery=true, Type=\"Text\", IsParameterQueryRequired=true]",
+        "lineageTag": "4b8a81d6-d276-5171-94f7-e57ff11ef8ff"
+      },
+      {
+        "name": "DatabaseName",
+        "kind": "m",
+        "expression": "\"WorldBank_DWH\" meta [IsParameterQuery=true, Type=\"Text\", IsParameterQueryRequired=true]",
+        "lineageTag": "43d82bb4-3e2a-5e99-baca-3ea9ec5b627f"
+      }
+    ],
     "tables": [
       {
         "name": "Insights",
@@ -63,7 +82,7 @@
               "type": "m",
               "expression": [
                 "let",
-                "    Data = #table(",
+                "    Data = if UseDemo then #table(",
                 "        {\"Year\", \"Region\", \"Economy\", \"USD\", \"PriorUSD\"}, {",
                 "        {\"2016\", \"East Asia\", \"Viet Nam\", 280127910618, 255000000000},",
                 "        {\"2017\", \"East Asia\", \"Viet Nam\", 293675632233, 280127910618},",
@@ -145,9 +164,9 @@
                 "        {\"2023\", \"Latin America\", \"Mexico\", 1482600377017, 1397887839912},",
                 "        {\"2024\", \"Latin America\", \"Mexico\", 1527511351399, 1482600377017},",
                 "        {\"2025\", \"Latin America\", \"Mexico\", 1618137311185, 1527511351399}",
-                "    }),",
+                "    }) else PostgreSQL.Database(ServerName, DatabaseName, [Query=\"select year::text as \"\"Year\"\", coalesce(region_name, 'Unknown') as \"\"Region\"\",#(lf)       country_name as \"\"Economy\"\", indicator_value::float8 as \"\"USD\"\",#(lf)       prev_year_value::float8 as \"\"PriorUSD\"\"#(lf)from gold.mart_indicator_growth#(lf)where indicator_code = 'NY.GDP.MKTP.CD' and not is_aggregate\"]),",
                 "    Typed = Table.TransformColumnTypes(Data, {{\"Year\", type text}, {\"Region\", type text}, {\"Economy\", type text}, {\"USD\", type number}, {\"PriorUSD\", type number}}),",
-                "    Result = Table.AddColumn(Typed, \"Origin\", each \"DEMO   /   Synthetic data\", type text)",
+                "    Result = Table.AddColumn(Typed, \"Origin\", each if UseDemo then \"DEMO   /   Synthetic data\" else \"GOLD   /   PostgreSQL\", type text)",
                 "in",
                 "    Result"
               ]
