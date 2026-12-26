@@ -292,6 +292,8 @@ Run `python -m pytest -q` for the offline planner and checkpoint tests. On pull 
 
 Local currency units (`currency_lcu`) retain country-level time series but have no cross-country ranks, totals or distribution statistics.
 
+A newer NULL withdraws a previously published observation. The incremental hooks reconcile missing keys and recompute affected ranks and growth periods. After upgrading, run `dbt run --full-refresh` once from `dbt_transform` to repair older data beyond the incremental watermark.
+
 ## 9. Installation & Configuration
 
 ### Prerequisites
