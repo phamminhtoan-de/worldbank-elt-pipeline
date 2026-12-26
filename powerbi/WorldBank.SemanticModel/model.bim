@@ -197,6 +197,11 @@
             "expression": "MAX ( 'Insights'[Year] )",
             "formatString": "0",
             "lineageTag": "142d16f3-e4db-57ed-92fb-d2a0ea0d1bf2"
+          },
+          {
+            "name": "Data source",
+            "expression": "CALCULATE ( SELECTEDVALUE ( 'Insights'[Origin], \"No rows · Refresh\" ), REMOVEFILTERS ( 'Insights' ) )",
+            "lineageTag": "5819b800-46ed-589c-ab9e-12704670c718"
           }
         ]
       }
