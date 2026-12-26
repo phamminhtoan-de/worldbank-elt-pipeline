@@ -62,6 +62,9 @@ def check(conn):
         select prev_year_value from gold.mart_indicator_growth
         where country_iso3 = 'VNM' and year = 2013
     """).fetchall(), [(105,), (105,)])
+    restored = growth(conn)
+    build()
+    check_rows(growth(conn), restored)
     subprocess.run(["dbt", "test", "--profiles-dir", "."], cwd="dbt_transform", check=True)
 
 
