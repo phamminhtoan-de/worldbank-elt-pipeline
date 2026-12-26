@@ -13,6 +13,27 @@
 
 **[Power BI · GDP by economy](powerbi/README.md)** — [Download the populated demo](powerbi/demo/WorldBank.pbix) or open the editable project to connect PostgreSQL.
 
+**How much did nominal GDP change across the eight sample economies in 2025?** The unfiltered Power BI demo uses 80 synthetic rows from the embedded `Insights` table. Sample checked on 2026-12-26.
+
+| Latest year | Reporting economies | Latest GDP USD bn | YoY change |
+| ---: | ---: | ---: | ---: |
+| 2025 | 8 | 10,939.4 | 5.5% |
+
+<details>
+<summary>Reproduce the result in DAX Query View</summary>
+
+```dax
+EVALUATE
+ROW (
+    "Latest year", [Latest year],
+    "Reporting economies", [Reporting economies],
+    "Latest GDP USD bn", [Latest GDP USD bn],
+    "YoY change", [YoY change]
+)
+```
+
+</details>
+
 ## 1. Overview
 
 **World Bank Global Development ELT** is an end-to-end data engineering platform that ingests global macroeconomic and development indicators from the **World Bank Open Data API (v2)** into **PostgreSQL**, transforms data with **dbt** across a **Medallion architecture (Bronze → Silver → Gold + Error Quarantine)**, and orchestrates the full workflow with **Apache Airflow 3.4.0** on Docker.
