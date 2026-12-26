@@ -185,6 +185,12 @@
             "expression": "VAR Y = MAX ( 'Insights'[Year] )\nVAR Pairs = FILTER ( 'Insights', 'Insights'[Year] = Y && NOT ISBLANK ( 'Insights'[PriorUSD] ) )\nVAR PriorGDP = SUMX ( Pairs, 'Insights'[PriorUSD] )\nRETURN DIVIDE ( SUMX ( Pairs, 'Insights'[USD] ) - PriorGDP, PriorGDP )",
             "formatString": "0.0%",
             "lineageTag": "766e4b62-09d8-5f8e-a543-30a5994eb644"
+          },
+          {
+            "name": "Reporting economies",
+            "expression": "VAR Y = MAX ( 'Insights'[Year] ) RETURN CALCULATE ( DISTINCTCOUNT ( 'Insights'[Economy] ), 'Insights'[Year] = Y )",
+            "formatString": "#,0",
+            "lineageTag": "b1964d17-656f-5d34-88ff-4ec830a18e57"
           }
         ]
       }
