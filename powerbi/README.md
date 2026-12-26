@@ -28,3 +28,15 @@ select year::text as "Year", coalesce(region_name, 'Unknown') as "Region",
 from gold.mart_indicator_growth
 where indicator_code = 'NY.GDP.MKTP.CD' and not is_aggregate
 ```
+
+## Rebuild the bundled sample
+
+From the repository root, use an isolated Python 3.12 environment. The helper targets this single-page report and the literal demo rows in its Power Query expression. It never connects to the server.
+
+```sh
+python -m pip install pbix-mcp==0.9.154 pbixray==0.15.6
+python powerbi/build_demo.py
+python powerbi/check_demo.py
+```
+
+The check compares cached rows, DAX definitions and visual bindings. Open the result in Power BI Desktop to verify rendering. Only commit the generated synthetic sample. Save warehouse copies outside the repository.
