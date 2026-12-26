@@ -290,6 +290,8 @@ dbt test --project-dir dbt_transform --profiles-dir dbt_transform --log-path log
 
 Run `python -m pytest -q` for the offline planner and checkpoint tests. On pull requests, [CI](.github/workflows/ci.yml) also loads synthetic observations into an empty `worldbank_ci` database. It checks withdrawals, recovery, full-refresh parity, currency units and dbt tests.
 
+Local currency units (`currency_lcu`) retain country-level time series but have no cross-country ranks, totals or distribution statistics.
+
 ## 9. Installation & Configuration
 
 ### Prerequisites
