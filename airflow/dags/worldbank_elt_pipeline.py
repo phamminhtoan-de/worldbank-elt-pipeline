@@ -272,7 +272,7 @@ with DAG(
 
     with TaskGroup(
         group_id="gold_analytics_marts",
-        tooltip="Gold Analytics — Macro & Data Coverage Marts (5 bảng)",
+        tooltip="Gold Analytics — Kiểm tra Silver/Gold và 5 bảng phân tích",
     ):
         mart_macro_wide = make_dbt_model_task("mart_country_macro_wide", timeout_min=25)
         mart_growth = make_dbt_model_task(
@@ -293,8 +293,16 @@ with DAG(
             timeout_min=20,
         )
 
-        for mart_task in (mart_macro_wide, mart_growth, mart_region_income):
-            [fact_values, dim_country, dim_indicator] >> mart_task
+        # Stop stale or withdrawn observations before rebuilding value-based marts.
+        observation_check = BashOperator(
+            task_id="check_observation_parity",
+            execution_timeout=timedelta(minutes=20),
+            bash_command=(
+                f"{PIPELINE_DBT} test --select assert_observation_parity "
+                f"{dbt_target_flags('check_observation_parity')}"
+            ),
+        )
+        fact_values >> observation_check >> [mart_macro_wide, mart_growth, mart_region_income]
         [dim_indicator, int_completeness] >> mart_cov_ind
         [dim_country, int_completeness] >> mart_cov_country
 
@@ -310,7 +318,7 @@ with DAG(
         dbt_test = BashOperator(
             task_id="dbt_test",
             execution_timeout=timedelta(minutes=25),
-            bash_command=f"{PIPELINE_DBT} test {dbt_target_flags('dbt_test')}",
+            bash_command=f"{PIPELINE_DBT} test --exclude assert_observation_parity {dbt_target_flags('dbt_test')}",
         )
         dbt_docs_generate = BashOperator(
             task_id="dbt_docs_generate",
