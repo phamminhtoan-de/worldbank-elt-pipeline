@@ -4,7 +4,7 @@
         incremental_strategy='merge',
         unique_key=['country_iso3', 'indicator_code', 'year'],
         tags=['heavy'],
-        pre_hook="{{ capture_withdrawn_growth() }}",
+        pre_hook="{{ prune_and_capture_withdrawn_growth() }}",
         indexes=[
             {'columns': ['country_iso3', 'indicator_code', 'year'], 'unique': True},
             {'columns': ['indicator_code', 'year']},

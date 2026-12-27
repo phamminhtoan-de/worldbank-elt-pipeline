@@ -3,7 +3,7 @@
         materialized='incremental',
         incremental_strategy='merge',
         unique_key=['indicator_code', 'country_iso3', 'year'],
-        post_hook="delete from {{ this }} where value is null",
+        post_hook="{{ prune_withdrawn_silver() }}",
         indexes=[
             {'columns': ['indicator_code', 'country_iso3', 'year'], 'unique': True},
             {'columns': ['ingested_at']}
@@ -81,8 +81,6 @@ where rn = 1
   and (
       value is not null
       {% if is_incremental() %}
-      -- Pass withdrawals through MERGE only for previously published keys.
-      -- The post-hook removes them before this transaction commits.
       or exists (
           select 1 from {{ this }} as old
           where old.indicator_code = ranked.indicator_code
