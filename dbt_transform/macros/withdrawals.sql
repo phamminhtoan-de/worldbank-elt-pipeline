@@ -44,7 +44,6 @@
 
 {% macro prune_and_capture_withdrawn_growth() %}
     {% if is_incremental() and execute %}
-        -- Keep the deleted slices so ranks and later YoY/CAGRs get recomputed.
         {% call statement('prune_and_capture_withdrawn_growth', fetch_result=False, auto_begin=True) %}
             create temporary table withdrawn_growth on commit drop as
             with removed as (

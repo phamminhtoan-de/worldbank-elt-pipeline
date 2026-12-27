@@ -1,3 +1,5 @@
+drop schema if exists bronze, silver, gold, error cascade;
+
 create schema bronze;
 
 create table bronze.raw_worldbank_countries as
