@@ -296,6 +296,7 @@ with DAG(
         # Stop stale or withdrawn observations before rebuilding value-based marts.
         observation_check = BashOperator(
             task_id="check_observation_parity",
+            retries=0,
             execution_timeout=timedelta(minutes=20),
             bash_command=(
                 f"{PIPELINE_DBT} test --select assert_observation_parity "
@@ -330,6 +331,7 @@ with DAG(
         )
 
         [fact_values, dim_country, dim_indicator] >> dq_errors
+        dq_errors >> observation_check
         [
             bridge_topic,
             fact_values,
