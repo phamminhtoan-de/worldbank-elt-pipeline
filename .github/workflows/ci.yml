@@ -1,0 +1,64 @@
+name: Pipeline checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: worldbank_ci
+          POSTGRES_PASSWORD: local_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TGT_DB_HOST: localhost
+      TGT_DB_PORT: "5432"
+      TGT_DB_USER: postgres
+      TGT_DB_NAME: worldbank_ci
+      TGT_DB_PASSWORD: local_ci
+      TGT_DB_SCHEMA: bronze
+      DBT_DB_SCHEMA: public
+      DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements.txt dbt-core==1.12.7 dbt-postgres==1.11.0
+      - run: python -m pytest -q
+      - run: dbt deps --project-dir dbt_transform --profiles-dir dbt_transform
+      - run: dbt parse --project-dir dbt_transform --profiles-dir dbt_transform
+      - run: python ci/check_warehouse.py
+
+  airflow-dag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load the DAG in the project's Airflow image
+        run: |
+          docker run --rm -i --entrypoint python \
+            -v "$GITHUB_WORKSPACE:/project:ro" -w /project \
+            apache/airflow:3.4.0-python3.12 - <<'PY'
+          import runpy
+          dag = runpy.run_path("airflow/dags/worldbank_elt_pipeline.py")["dag"]
+          assert dag.tasks and dag.max_active_runs == 1
+          print(dag.dag_id, len(dag.tasks), "tasks")
+          PY

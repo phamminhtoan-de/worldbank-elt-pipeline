@@ -37,7 +37,7 @@ models:
       - name: unit_parsed
         description: "Measurement unit extracted automatically from trailing parentheses in the indicator name (because the API's raw `unit` field is 100% NULL)."
       - name: value_type
-        description: "Metric type classification (`percent`, `currency_usd`, `per_capita`, `index`, `count`, `other`)."
+        description: "Metric type classification (`percent`, `currency_usd`, `currency_lcu`, `per_capita`, `index`, `count`, `other`)."
       - name: is_additive
         description: "Flag indicating whether the indicator can be summed across countries: true for additive absolute metrics (e.g., current GDP NY.GDP.MKTP.CD, population SP.POP.TOTL); false for percentages (%), ratios, per-capita values, or index scores that must not be directly summed."
         data_tests:

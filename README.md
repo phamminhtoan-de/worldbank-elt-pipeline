@@ -2,6 +2,7 @@
 
 > A global macroeconomic and development data warehouse built from the World Bank Open Data API v2 using a Medallion ELT architecture for multi-dimensional analysis by country, region, and income group.
 
+[![CI](https://github.com/phamminhtoan-de/worldbank-elt-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/phamminhtoan-de/worldbank-elt-pipeline/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB.svg?style=flat&logo=python&logoColor=white)](https://www.python.org/)
 [![Airflow](https://img.shields.io/badge/Apache_Airflow-3.4.0-017CEE.svg?style=flat&logo=apacheairflow&logoColor=white)](https://airflow.apache.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1.svg?style=flat&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
@@ -28,7 +29,7 @@ The platform establishes a resilient, idempotent, and fully observable Data Ware
 - Extract country metadata, indicator metadata, and 500+ indicator time series from World Bank REST API v2 into integrity-checked **Parquet** files.
 - Load raw data into PostgreSQL (`bronze`) atomically via `COPY`, preventing duplicate loads by `batch_id` while preserving raw payloads in `raw_payload` (`JSONB`).
 - Transform data across **17 dbt models** from Silver cleaning into Gold Star Schema and Analytical Marts.
-- Enforce **Data Quality** with **100 automated dbt tests** and a centralized error quarantine table (`error.dq_error_logs`).
+- Enforce **Data Quality** with **102 automated dbt tests** and a centralized error quarantine table (`error.dq_error_logs`).
 - Orchestrate 3 Bronze ingestion modes and execute all 17 dbt models individually via **Apache Airflow 3.4.0** (`LocalExecutor`) on Docker.
 
 ---
@@ -44,7 +45,7 @@ World Bank API v2 ──► Extract (Python Streaming) ──► Raw Parquet Sta
 BI / Analytics & dbt Docs ◄── Gold Marts & Star Schema ◄── Silver Layer ◄── Bronze Layer (+ elt_metadata)
                                         │
                                         ▼
-                       Error Quarantine (error.dq_error_logs) & 100 dbt Tests
+                       Error Quarantine (error.dq_error_logs) & 102 dbt tests
 ```
 
 ```mermaid
@@ -56,16 +57,18 @@ flowchart LR
     subgraph DBT["dbt Core Transformations (17 tables)"]
         BRONZE --> SILVER["silver\n3 Staging + 2 Intermediate"]
         SILVER --> GOLD_CORE["gold (Star Schema)\n4 Dim + 1 Bridge + 1 Fact"]
-        GOLD_CORE --> GOLD_MART["gold (Analytics Marts)\n5 Analytical Marts"]
+        GOLD_CORE --> CHECK["Check Silver and fact values"] --> GOLD_MART["3 value marts"]
+        SILVER --> COVERAGE["2 coverage marts"]
         BRONZE -.-> ERR["error.dq_error_logs\nQuarantine & Test Alerts"]
         SILVER -.-> ERR
         GOLD_CORE -.-> ERR
     end
 
     GOLD_MART --> BI["BI Dashboards / SQL Analytics"]
+    COVERAGE --> BI
     DBT --> DOCS["dbt Docs Catalog & Lineage"]
 
-    AF["Apache Airflow 3.4.0\n25 Tasks / 4 Medallion TaskGroups"] -. Orchestrates .-> EXT
+    AF["Apache Airflow 3.4.0\n26 Tasks / 4 Medallion TaskGroups"] -. Orchestrates .-> EXT
     AF -. Orchestrates .-> BRONZE
     AF -. Orchestrates .-> DBT
 ```
@@ -78,7 +81,7 @@ flowchart LR
 |-----------|----------------------|------|
 | **Python** | 3.12+ | Streaming API extraction, Parquet I/O, PostgreSQL `COPY` loading, checkpointing, and failure recovery |
 | **PostgreSQL** | 18 (DWH) / 16 (Airflow DB) | Target Data Warehouse (`WorldBank_DWH`) and Airflow metadata database |
-| **dbt Core** | `dbt-core 1.12.7`, `dbt-postgres 1.11.0`, `dbt-utils 1.4.1` | SQL transforms for Silver/Gold/Error, incremental `merge`, 100 DQ tests, and Data Catalog generation |
+| **dbt Core** | `dbt-core 1.12.7`, `dbt-postgres 1.11.0`, `dbt-utils 1.4.1` | SQL transforms for Silver/Gold/Error, incremental `merge`, 102 DQ tests, and Data Catalog generation |
 | **Apache Airflow** | `3.4.0` (`LocalExecutor`, Task SDK) | Workflow orchestration, Bronze mode branching (API / Parquet / Skip), per-model retries, and task logging |
 | **Apache Arrow / Pandas** | `pyarrow >= 26.0`, `pandas >= 3.0` | Columnar Raw Parquet storage with strict typing and chunked processing |
 | **psycopg** | `psycopg[binary] >= 3.3` | High-throughput PostgreSQL `COPY` loading and transactional state management |
@@ -106,9 +109,12 @@ Every Bronze table preserves the original JSON record in `raw_payload` (`JSONB`)
 ```text
 worldbank-elt-pipeline/
 │
+├── .github/workflows/ci.yml
+├── ci/                                # Disposable PostgreSQL regression fixtures
+├── tests/                             # Offline planner and checkpoint tests
 ├── airflow/
 │   ├── dags/
-│   │   └── worldbank_elt_pipeline.py       # Unified DAG with 3 Bronze modes (25 tasks, 4 Medallion TaskGroups)
+│   │   └── worldbank_elt_pipeline.py       # Unified DAG with 3 Bronze modes (26 tasks, 4 Medallion TaskGroups)
 │   └── Dockerfile                          # Airflow 3.4.0 image with isolated /opt/venvs/pipeline virtualenv
 │
 ├── dbt_transform/
@@ -190,7 +196,7 @@ The project follows an **ELT** pattern (**Extract → Load Bronze → Transform 
 - Streams each validated Parquet file into `bronze` tables via PostgreSQL `COPY` inside an atomic transaction.
 - Supports 3 load modes (`append`, `upsert`, `replace`), skips already ingested batches (`skip_duplicate_batch: true`), and retries transient DB connection failures (`db_max_retries: 3`).
 - Provides **`--load-only`** (`parquet_to_bronze` in Airflow) to replay existing Parquet files from disk without hitting the API.
-- Orchestrated by a single unified **Airflow 3.4.0** DAG with **25 tasks**: branches across 3 Bronze modes (`api_to_bronze`, `parquet_to_bronze`, `skip_bronze`) and executes **17 dbt models as 17 independent tasks** organized into 4 `TaskGroup`s (`silver_layer`, `gold_star_schema`, `gold_analytics_marts`, `quality_and_docs`). Each task uses an isolated `--target-path /tmp/dbt_targets/<model>` for safe parallel execution and per-model retry/clear.
+- Orchestrated by a single unified **Airflow 3.4.0** DAG with **26 tasks**: branches across 3 Bronze modes (`api_to_bronze`, `parquet_to_bronze`, `skip_bronze`) and executes **17 dbt models as 17 independent tasks** organized into 4 `TaskGroup`s (`silver_layer`, `gold_star_schema`, `gold_analytics_marts`, `quality_and_docs`). Each task uses an isolated `--target-path /tmp/dbt_targets/<model>` for safe parallel execution and per-model retry/clear.
 
 ---
 
@@ -271,10 +277,12 @@ Data quality is enforced continuously from Parquet creation through final analyt
 
 - **Parquet integrity verification (`src/storage/parquet_io.py`):** Every written Parquet file is checked for a valid footer, matching row count, required metadata columns, and matching `batch_id`. Corrupt files are automatically re-extracted from the API.
 - **Auto-recovery & quarantine:** Rows missing `country_iso3` in Bronze are recovered in Silver using `country_iso2` (`action_taken = 'RECOVERED_IN_SILVER'`). Unrecoverable rows or years outside `[1960, 2100]` are quarantined (`QUARANTINED`) away from clean tables.
-- **100 automated dbt tests:**
+- **102 automated dbt tests:**
   - **Generic tests:** Validate `not_null`, `unique`, `relationships` (referential integrity across the entire Star Schema), `accepted_values`, and composite keys via `dbt_utils.unique_combination_of_columns`.
   - **Singular SQL tests:**
     - `assert_bridge_weighting_sums_to_one.sql`: guarantees `weighting_factor` sums to `1.0` per indicator (preventing double counting when grouping by topic).
+    - `assert_observation_parity.sql` checks that facts match the latest non-null Silver observations.
+    - `assert_no_lcu_comparisons.sql` blocks rankings and cross-country statistics in local currencies.
     - `assert_no_orphan_topics_for_indicators.sql`: guarantees 100% of indicators in `dim_indicator` map to `bridge_indicator_topic`.
 - **Centralized error log (`error.dq_error_logs`):** Consolidates Bronze schema issues, Silver orphan keys, Gold business anomalies (negative GDP/population, unemployment outside `[0, 100]`), and `TEST_ALERT` records captured automatically by the `on-run-end` macro `log_dbt_test_errors`.
 
@@ -285,6 +293,16 @@ dbt test --project-dir dbt_transform --profiles-dir dbt_transform --log-path log
 ```
 
 ---
+
+### Regression checks
+
+Run `python -m pytest -q` for the offline planner and checkpoint tests. On pull requests, [CI](.github/workflows/ci.yml) also loads synthetic observations into an empty `worldbank_ci` database. It checks withdrawals, recovery, full-refresh parity, currency units and dbt tests.
+
+CI imports the DAG in Airflow 3.4.0. The `check_observation_parity` task runs after the fact merge and before the three value marts. Coverage marts use completeness data separately. The final test task runs the remaining checks before docs generation.
+
+An explicit NULL for an existing observation withdraws it. A key missing from a partial API response does not. Rebuild once from complete Bronze data when upgrading with `{"bronze_mode":"skip_bronze","dbt_full_refresh":true}`. For recovery and local checks see the [dbt guide](dbt_transform/README.md).
+
+Local currency units (`currency_lcu`) retain country-level time series but have no cross-country ranks, totals or distribution statistics.
 
 ## 9. Installation & Configuration
 
@@ -380,7 +398,7 @@ dbt docs serve --project-dir dbt_transform --profiles-dir dbt_transform
 
 ### Monitoring & Logging
 
-- **Airflow Web UI (`http://localhost:8080`):** Monitor all **25 tasks** (durations, task logs, and independent Clear/Retry for each of the 17 dbt models across 4 `TaskGroup`s).
+- **Airflow Web UI (`http://localhost:8080`):** Monitor all **26 tasks** (durations, task logs, and independent Clear/Retry for each of the 17 dbt models across 4 `TaskGroup`s).
 - **Data quality audit log (`error.dq_error_logs`):** Query recovered (`RECOVERED_IN_SILVER`), quarantined (`QUARANTINED`), business-flagged, and `dbt test` (`TEST_ALERT`) records in one place, complete with `JSONB` payloads and `dbt_invocation_id`.
 - **Interactive documentation (`dbt Docs`):** Browse table/column descriptions (maintained directly in dbt YAML schemas), compiled SQL, and the Lineage Graph via `dbt docs serve`.
 - **Centralized log files:** Python and dbt execution logs are consolidated in `logs/pipeline.log` and `logs/dbt.log`.
@@ -401,15 +419,14 @@ Once complete, the pipeline delivers:
     - `mart_region_income_summary`: Regional and income-group aggregations (safely filtered by `is_aggregate = false` and `is_additive`).
     - `mart_data_coverage_by_indicator` & `mart_data_coverage_by_country`: Data coverage and NULL-rate reports from 2000 onward.
 - **Data Quality Audit Log (`error.dq_error_logs`):** Queryable table tracking all recovered, quarantined, flagged, and `dbt test` alert records with raw `JSONB` payloads and `dbt_invocation_id`.
-- **Airflow 3.4.0 Operational View:** Visual status across all **25 tasks** with independent Clear/Retry for each of the 17 dbt models at `http://localhost:8080`.
+- **Airflow 3.4.0 Operational View:** Visual status across all **26 tasks** with independent Clear/Retry for each of the 17 dbt models at `http://localhost:8080`.
 - **Interactive Data Catalog (`dbt Docs`):** Complete model/column metadata defined in dbt YAML files, compiled SQL, and Lineage Graph via `dbt docs serve`.
 - **Centralized Logs:** Consolidated Python and dbt logs saved at `logs/pipeline.log` and `logs/dbt.log`.
 
 ### Future Improvements
 
 - **Object Storage Staging (MinIO / S3):** Move Raw Parquet staging from local `data/` directories to S3-compatible object storage to decouple storage and support multi-node execution.
-- **GitHub Actions CI:** Add automated Python tests plus `dbt build` / `dbt test` workflows against a PostgreSQL container on pull requests.
-- **BI Dashboards:** Connect Gold `mart_*` tables directly to Metabase, Apache Superset, or Power BI for macroeconomic reporting.
+- **BI reporting:** Connect Gold marts to dashboards.
 
 ---
 
